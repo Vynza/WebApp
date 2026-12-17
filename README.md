@@ -1,96 +1,39 @@
-# WebApp
-VYNZA Web Music Player
-# 🌐 VYNZA WebApp
+# VYNZA WebApp
 
-**The official web-based music streaming experience.**
+Pemutar React 19, TypeScript, Tailwind CSS dan Vite. Backend menyediakan katalog dan data akun. Web Audio API mengolah suara di browser.
 
-VYNZA WebApp is the browser-based client of VYNZA. It aims to deliver a modern, responsive, and intuitive music streaming experience across desktop and mobile browsers.
+## Pengembangan
 
-## ✨ Vision
-
-Bring the VYNZA music experience to every user, directly through their browser.
-
-## 🚀 Planned Features
-
-- [ ] Modern home page
-- [ ] User registration and login
-- [ ] Music discovery
-- [ ] Music search
-- [ ] Interactive music player
-- [ ] Playlist management
-- [ ] Artist and album pages
-- [ ] Personal music library
-- [ ] Responsive interface
-- [ ] Backend API integration
-
-## 🛠️ Tech Stack
-
-- **Framework:** React
-- **Language:** TypeScript
-- **Build Tool:** Vite
-- **Styling:** Tailwind CSS
-- **API:** VYNZA Backend
-
-## 📁 Project Structure
-
-```text
-WebApp/
-├── public/
-├── src/
-│   ├── assets/
-│   ├── components/
-│   ├── features/
-│   ├── hooks/
-│   ├── layouts/
-│   ├── pages/
-│   ├── services/
-│   ├── types/
-│   └── App.tsx
-├── index.html
-├── package.json
-├── tsconfig.json
-└── README.md
+```powershell
+npm.cmd ci
+npm.cmd run dev
 ```
 
-## ⚙️ Getting Started
+Buka [localhost:3000](http://localhost:3000). Nilai awal VITE_API_BASE adalah http://localhost:8085/api/v1. Ganti melalui .env.local atau variabel terminal sebelum menjalankan Vite. Jangan memasukkan kredensial ke bundle.
 
-### Prerequisites
+## Pemutaran
 
-- Node.js
-- npm
-- Git
+- Masuk lewat Setelan untuk mengedit profil dan melanjutkan pemutaran dari perangkat lain. Tombol Lanjutkan memulihkan lagu dan antrean tanpa autoplay saat halaman dibuka.
+- Gunakan pencarian untuk menggabungkan kata dari judul, artis, genre dan album. Buka album atau artis untuk melihat daftar lagu.
+- Gunakan antrean untuk mengatur urutan, membuat mix, atau memilih durasi crossfade. Nilai nol memilih penjadwalan tanpa jeda untuk audio yang bisa didekode di memori. Sumber besar, durasi tidak diketahui, atau sumber tanpa Content-Length memakai pemutar streaming.
+- DSP menyediakan equalizer, bass, lebar stereo dan limiter. Mode Zen menerima lirik LRC serta sinkronisasi manual. Dukungan Picture-in-Picture bergantung browser.
+- Pilihan bitrate hanya muncul jika backend menyediakan varian. Preferensi berlaku saat sumber dimuat berikutnya.
 
-### Installation
+| Pintasan | Fungsi |
+| --- | --- |
+| Spasi | Putar atau jeda |
+| Panah kiri atau kanan | Mundur atau maju lima detik |
+| N atau P | Lagu berikutnya atau sebelumnya |
+| M | Bisukan atau aktifkan suara |
+| L, E, Q | Lirik, equalizer, antrean |
 
-```bash
-git clone https://github.com/VynzaMusic/WebApp.git
-cd WebApp
-npm install
+## Produksi dan offline
+
+```powershell
+npm.cmd run build
+npm.cmd run preview
 ```
 
-### Development
+Sajikan dist di root origin HTTPS atau localhost. Build menghasilkan sw.js yang menyimpan HTML, JS dan CSS pada kunjungan pertama. Pilih Unduh lagu untuk menyimpan audio di IndexedDB. Gunakan browser dan origin yang sama untuk membuka kembali aplikasi offline. Sampul eksternal belum tentu tersedia. Penghapusan data situs menghapus unduhan. API pribadi tidak masuk cache service worker.
 
-```bash
-npm run dev
-```
-
-### Production Build
-
-```bash
-npm run build
-```
-
-## 🔗 Related Projects
-
-- Backend
-- AndroidApp
-- Design
-- Documentation
-
-## 📄 License
-
-This project is licensed under the MIT License.
-
----
-
-**VYNZA — Feel Every Beat.**
+Lihat LICENSE untuk lisensi.

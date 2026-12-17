@@ -19,6 +19,7 @@ export interface Song {
   cover_url: string;
   play_count: number;
   lyrics?: string;
+  qualities?: string[];
 }
 
 export interface Artist {

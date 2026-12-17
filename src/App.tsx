@@ -1,11 +1,35 @@
+import { Language } from './language';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Play, Pause, SkipForward, SkipBack, Volume2, Search, Heart, 
   Home, Compass, Library, PlusCircle, LogIn, LogOut, Music2,
-  FileText, ArrowLeft
+  FileText, ArrowLeft, Sliders, ListMusic, PictureInPicture2,
+  Upload, Download, CheckCircle2, ListPlus, FolderPlus, WifiOff, Trash2
 } from 'lucide-react';
+import { usePlayback } from './usePlayback';
+import { Profile } from './components/Profile';
+import { useStudio } from './useStudio';
+import { Discovery } from './components/Discovery';
+import './studio.css';
 import { api } from './services/api';
 import { Song, Artist, Album, Playlist, User } from './types';
+import { Gapless } from './audio/gapless';
+import { audioEngine } from './audio/audioEngine';
+import { AudioVisualizer } from './components/AudioVisualizer';
+import { EqualizerModal } from './components/EqualizerModal';
+import { ZenLyricsModal } from './components/ZenLyricsModal';
+import { QueueDrawer } from './components/QueueDrawer';
+import { ImportMusicModal } from './components/ImportMusicModal';
+import { parseLrc, getActiveLyricIndex } from './utils/lyricsAndColor';
+import { toggleFloatingMiniPlayer, updateFloatingMiniPlayer } from './utils/pipMiniPlayer';
+import {
+  getOfflineTrackUrl,
+  listOfflineTrackIds,
+  loadOfflineCatalog,
+  removeTrackOffline,
+  saveCatalogOffline,
+  saveTrackOffline,
+} from './utils/offlineCache';
 
 // Sample lyrics mapping for demo tracks
 const SAMPLE_LYRICS: Record<string, string[]> = {
@@ -43,6 +67,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'home' | 'search' | 'library' | 'artist'>('home');
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
   const [showLyricsModal, setShowLyricsModal] = useState(false);
+  const [showEqModal, setShowEqModal] = useState(false);
+  const [showQueueDrawer, setShowQueueDrawer] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [playlistPickerSong, setPlaylistPickerSong] = useState<Song | null>(null);
+  const [songToDelete, setSongToDelete] = useState<Song | null>(null);
+  const [isDeletingSong, setIsDeletingSong] = useState(false);
+  const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
+  const [offlineIds, setOfflineIds] = useState<number[]>([]);
+  const [isOfflineMode, setIsOfflineMode] = useState(false);
 
   const [songs, setSongs] = useState<Song[]>([]);
   const [artists, setArtists] = useState<Artist[]>([]);
@@ -52,31 +85,90 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(localStorage.getItem('vynza_token'));
 
-  // Player state
+  // Player & Dual-Deck Crossfade state
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
+  const [queue, setQueue] = useState<Song[]>([]);
+  const [crossfadeSeconds, setCrossfadeSeconds] = useState<number>(() => Number(localStorage.getItem('vynza.crossfade') ?? 5));
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.8);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioARef = useRef<HTMLAudioElement | null>(null);
+  const audioBRef = useRef<HTMLAudioElement | null>(null);
+  const activeDeckRef = useRef<'A' | 'B'>('A');
+  const isCrossfadingRef = useRef<boolean>(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [register, setRegister] = useState(false);
+  const [username, setUsername] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [collection, setCollection] = useState<Playlist | null>(null);
+  const [profile, setProfile] = useState(false);
+  const gapless = useRef<Gapless | null>(null);
+  const studio = useStudio(token, currentSong, isPlaying, audioARef, audioBRef, gapless, () => pauseDecks());
+  const { t } = studio;
+  const playback = usePlayback(token, currentSong, currentTime, queue, isPlaying);
+  const savedSong = songs.find(song => song.id === playback.saved?.song_id);
+  const resumeSaved = () => {
+    const saved = playback.saved;
+    if (!saved || !savedSong) return;
+    playback.commands.current.resume();
+    const byId = new Map(songs.map(s => [s.id, s]));
+    setQueue((saved.queue || []).map(id => byId.get(id)).filter((s): s is Song => !!s));
+    setCollection(null);
+    void handlePlaySong(savedSong, true, saved.position);
+  };
+  const openCollection = (list: Playlist) => {
+    setSearchQuery('');
+    setCollection({ ...list, songs: list.songs || [] });
+    document.querySelector('main')?.scrollTo(0, 0);
+    setActiveTab('search');
+  };
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
+  const [playlistError, setPlaylistError] = useState('');
+  const removeFromCollection = async (song: Song) => {
+    if (!collection?.user_id || !token) return;
+    try {
+      await api.removeFromPlaylist(collection.id, song.id);
+      setCollection(old => old?.id === collection.id && old.user_id === collection.user_id
+        ? { ...old, songs: old.songs?.filter(s => s.id !== song.id) } : old);
+    } catch { setError(t('Could not remove track','Lagu gagal dikeluarkan')); }
+  };
+  const openPlaylist = async (id: number) => {
+    try {
+      const list = await api.playlist(id);
+      if (token === localStorage.getItem('vynza_token')) openCollection(list);
+    } catch { setError(t('Playlist unavailable', 'Playlist tidak tersedia')); }
+  };
+
   // Auth modal
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authEmail, setAuthEmail] = useState('listener@vynza.com');
-  const [authPassword, setAuthPassword] = useState('User12345!');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
 
   useEffect(() => {
-    loadCatalog();
-    if (token) {
-      loadUserData(token);
-    }
+    const refresh = () => {
+      void loadCatalog();
+      if (token) void loadUserData(token);
+    };
+    refresh();
+    window.addEventListener('online', refresh);
+    window.addEventListener('offline', refresh);
+    return () => {
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('offline', refresh);
+    };
   }, [token]);
 
   const loadCatalog = async () => {
+    setLoading(true);
+    setError('');
+    const cachedIds: number[] = await listOfflineTrackIds().catch(() => []);
+    setOfflineIds(cachedIds);
     try {
       const [s, a, al] = await Promise.all([
         api.getSongs(),
@@ -86,12 +178,27 @@ export default function App() {
       setSongs(s);
       setArtists(a);
       setAlbums(al);
+      setIsOfflineMode(false);
+      saveCatalogOffline(s, a, al);
       if (s.length > 0 && !currentSong) {
         setCurrentSong(s[0]);
       }
     } catch (e) {
-      console.error(e);
-    }
+      console.error('Backend unreachable, switching to Offline Catalog:', e);
+      const offlineCat = loadOfflineCatalog();
+      if (!offlineCat) setError(t('Catalog unavailable', 'Katalog tidak tersedia'));
+      if (offlineCat) {
+        const cachedSongs = offlineCat.songs.filter(s => cachedIds.includes(s.id));
+        setSongs(cachedSongs);
+        if (!cachedSongs.length) setError(t('No downloads available', 'Belum ada unduhan'));
+        setArtists(offlineCat.artists);
+        setAlbums(offlineCat.albums);
+        setIsOfflineMode(true);
+        if (!isPlaying && !cachedIds.includes(currentSong?.id || 0)) {
+          setCurrentSong(cachedSongs[0] || null);
+        }
+      }
+    } finally { setLoading(false); }
   };
 
   const loadUserData = async (jwt: string) => {
@@ -101,12 +208,13 @@ export default function App() {
         api.getPlaylists(jwt),
         api.getFavorites(jwt),
       ]);
+      if (localStorage.getItem("vynza_token") !== jwt) return;
       setUser(u);
-      setPlaylists(p);
-      setFavorites(f);
+      setPlaylists(p || []);
+      setFavorites(f || []);
     } catch (e) {
       console.error(e);
-      handleLogout();
+      if (localStorage.getItem("vynza_token") === jwt && e instanceof Error && e.message === 'expired') handleLogout();
     }
   };
 
@@ -114,7 +222,8 @@ export default function App() {
     e.preventDefault();
     setAuthError('');
     try {
-      const res = await api.login(authEmail, authPassword);
+      const res = register ? await api.register(username.trim(), authEmail, authPassword) : await api.login(authEmail, authPassword);
+      setAuthPassword('');
       localStorage.setItem('vynza_token', res.token);
       setToken(res.token);
       setUser(res.user);
@@ -126,54 +235,328 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('vynza_token');
+    pauseDecks();
+    setCurrentTime(0);
+    setCurrentSong(songs[0] || null);
+    for (const audio of [audioARef.current, audioBRef.current]) {
+      if (!audio) continue;
+      if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
+      audio.removeAttribute('src');
+      delete audio.dataset.songId;
+      audio.load();
+    }
     setToken(null);
+    setQueue([]);
+    setPlaylistPickerSong(null);
+    setPlaylistError('');
+    setCreatingPlaylist(false);
+    setBufferSong(null);
+    setDuration(0);
     setUser(null);
+    setCollection(null);
+    setActiveTab('home');
     setFavorites([]);
     setPlaylists([]);
   };
 
-  const handlePlaySong = (song: Song) => {
-    if (currentSong?.id === song.id) {
-      if (isPlaying) {
-        audioRef.current?.pause();
-        setIsPlaying(false);
+  const getActiveAudio = () =>
+    activeDeckRef.current === 'A' ? audioARef.current : audioBRef.current;
+
+  const ensureAudioEngine = async () => {
+    if (audioARef.current && audioBRef.current) {
+      audioEngine.initDecks(audioARef.current, audioBRef.current);
+      await audioEngine.resume();
+    }
+  };
+
+  const getNextSongFromQueueOrCatalog = (): { nextSong: Song | null; fromQueue: boolean } => {
+    if (queue.length > 0) {
+      return { nextSong: queue[0], fromQueue: true };
+    }
+    if (!currentSong || songs.length === 0) return { nextSong: null, fromQueue: false };
+    const currentIndex = songs.findIndex((s) => s.id === currentSong.id);
+    const pool = collection?.songs?.length ? collection.songs : songs;
+    const index = collection ? pool.findIndex(s => s.id === currentSong.id) : currentIndex;
+    const step = studio.shuffle ? 1 + Math.floor(Math.random() * Math.max(1, pool.length - 1)) : 1;
+    return { nextSong: pool[(index + step) % pool.length], fromQueue: false };
+  };
+
+  const [quality, setQuality] = useState(localStorage.getItem('vynza.quality') || 'original');
+  const qualities = songs.find(s => s.id === currentSong?.id)?.qualities || [];
+  const generation = useRef(0);
+  const resolvePlayableUrl = async (songId: number): Promise<string> => {
+    if (!isOfflineMode && songs.find(s => s.id === songId)?.qualities?.includes(quality)) {
+      return api.getStreamUrl(songId) + '?quality=' + quality;
+    }
+    const offlineUrl = await getOfflineTrackUrl(songId).catch(() => null);
+    if (offlineUrl) return offlineUrl;
+    return api.getStreamUrl(songId);
+  };
+
+  const handleToggleOffline = async (song: Song) => {
+    const isCached = offlineIds.includes(song.id);
+    try {
+      if (isCached) {
+        await removeTrackOffline(song.id);
+        setOfflineIds((prev) => prev.filter((id) => id !== song.id));
+        if (isOfflineMode) setSongs(prev => prev.filter(s => s.id !== song.id));
       } else {
-        audioRef.current?.play();
-        setIsPlaying(true);
+        await saveTrackOffline(song.id, api.getStreamUrl(song.id));
+        setOfflineIds((prev) => [...prev, song.id]);
       }
-    } else {
+    } catch (err) {
+      console.error('Failed to toggle offline cache:', err);
+    }
+  };
+
+  const handleConfirmDeleteSong = async () => {
+    if (!songToDelete || isDeletingSong) return;
+    setIsDeletingSong(true);
+    const target = songToDelete;
+    try {
+      await api.deleteSong(target.id);
+      await removeTrackOffline(target.id).catch(() => {});
+
+      const updatedSongs = songs.filter((s) => s.id !== target.id);
+      setSongs(updatedSongs);
+      setOfflineIds((prev) => prev.filter((id) => id !== target.id));
+      setFavorites((prev) => prev.filter((s) => s.id !== target.id));
+      setQueue((prev) => prev.filter((s) => s.id !== target.id));
+      saveCatalogOffline(updatedSongs, artists, albums);
+
+      if (currentSong?.id === target.id) {
+        if (audioARef.current) {
+          audioARef.current.pause();
+          audioARef.current.currentTime = 0;
+        }
+        if (audioBRef.current) {
+          audioBRef.current.pause();
+          audioBRef.current.currentTime = 0;
+        }
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setDuration(0);
+        pauseDecks();
+        setCurrentSong(updatedSongs[0] || null);
+      }
+      setSongToDelete(null);
+    } catch (err) {
+      console.error('Failed to delete song:', err);
+    } finally {
+      setIsDeletingSong(false);
+    }
+  };
+
+  const pauseDecks = () => {
+    generation.current++;
+    gapless.current?.stop();
+    gapless.current = null;
+    isCrossfadingRef.current = false;
+    audioARef.current?.pause();
+    audioBRef.current?.pause();
+    audioEngine.setActiveDeckImmediate(activeDeckRef.current);
+    setIsPlaying(false);
+  };
+
+  const setSource = async (deck: HTMLAudioElement, song: Song, version: number) => {
+    const url = await resolvePlayableUrl(song.id);
+    if (version !== generation.current) {
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      return false;
+    }
+    if (deck.src.startsWith('blob:')) URL.revokeObjectURL(deck.src);
+    deck.src = url;
+    deck.dataset.songId = String(song.id);
+    deck.volume = volume;
+    return true;
+  };
+
+  const nextRef = useRef(getNextSongFromQueueOrCatalog);
+  nextRef.current = getNextSongFromQueueOrCatalog;
+  const fallbackRef = useRef<() => void>(() => {});
+  const urlRef = useRef(resolvePlayableUrl);
+  urlRef.current = resolvePlayableUrl;
+  const [bufferSong, setBufferSong] = useState<number | null>(null);
+  const [scheduleId, setScheduleId] = useState(0);
+  useEffect(() => {
+    if (!gapless.current) return;
+    if (crossfadeSeconds || studio.repeat || studio.shuffle) {
+      if (currentSong) void handlePlaySong(currentSong, true, currentTime);
+      return;
+    }
+    void gapless.current.plan();
+  }, [scheduleId, collection, queue, quality, crossfadeSeconds, studio.repeat, studio.shuffle]);
+  useEffect(() => { gapless.current?.setVolume(volume); }, [volume]);
+  useEffect(() => () => gapless.current?.stop(), []);
+
+  const handlePlaySong = async (song: Song, restart = false, start = 0) => {
+    const deck = getActiveAudio();
+    if (!deck) return;
+    if (!restart && currentSong?.id === song.id && isPlaying) return pauseDecks();
+    if (!restart && currentSong?.id === song.id && bufferSong === song.id) start = currentTime;
+    const resume = !restart && !start && deck.dataset.songId === String(song.id) && !deck.error && !deck.ended;
+
+    pauseDecks();
+    const version = generation.current;
+    setError('');
+    try {
+      await ensureAudioEngine();
+      if (version !== generation.current) return;
+      if (!crossfadeSeconds && !studio.repeat && !studio.shuffle && !resume) {
+        const player = new Gapless({
+          url: id => urlRef.current(id),
+          next: () => nextRef.current().nextSong,
+          progress: (time, length) => { setCurrentTime(time); setDuration(length); },
+          advance: next => {
+            setQueue(old => old[0]?.id === next.id ? old.slice(1) : old);
+            setCurrentSong(next);
+            setBufferSong(next.id);
+            setScheduleId(n => n + 1);
+          },
+          fallback: () => fallbackRef.current(),
+        }, volume);
+        gapless.current = player;
+        try {
+          await player.start(song, start);
+          if (generation.current !== version) return;
+          delete deck.dataset.songId;
+          setCurrentSong(song);
+          setBufferSong(song.id);
+          setIsPlaying(true);
+          setScheduleId(n => n + 1);
+          return;
+        } catch {
+          player.stop();
+          if (version !== generation.current) return;
+          gapless.current = null;
+        }
+      }
+      setBufferSong(null);
+      if (!resume && !(await setSource(deck, song, version))) return;
+      if (version !== generation.current) return;
+      if (!resume) {
+        deck.currentTime = start;
+        setCurrentTime(start);
+      }
       setCurrentSong(song);
-      setIsPlaying(true);
-      if (audioRef.current) {
-        audioRef.current.src = api.getStreamUrl(song.id);
-        audioRef.current.play();
+      await deck.play();
+      if (version === generation.current) setIsPlaying(true);
+    } catch {
+      if (version === generation.current) {
+        setIsPlaying(false);
+        setError(t('Playback failed', 'Lagu gagal diputar'));
       }
     }
   };
 
-  const togglePlay = () => {
-    if (!audioRef.current || !currentSong) return;
-    if (isPlaying) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    } else {
-      audioRef.current.play();
-      setIsPlaying(true);
-    }
+  const prepared = useRef<{ id: number; version: number } | null>(null);
+  const prepareNext = async () => {
+    const { nextSong } = getNextSongFromQueueOrCatalog();
+    const target = activeDeckRef.current === 'A' ? audioBRef.current : audioARef.current;
+    if (!nextSong || !target || prepared.current?.version === generation.current) return;
+    const version = generation.current;
+    prepared.current = { id: nextSong.id, version };
+    if (await setSource(target, nextSong, version)) target.load();
   };
+
+  const triggerCrossfadeToNext = async () => {
+    if (isCrossfadingRef.current) return;
+    const { nextSong, fromQueue } = getNextSongFromQueueOrCatalog();
+    const outgoing = getActiveAudio();
+    const nextDeck = activeDeckRef.current === 'A' ? 'B' : 'A';
+    const incoming = nextDeck === 'A' ? audioARef.current : audioBRef.current;
+    if (!nextSong || !incoming || !outgoing) return;
+    const version = ++generation.current;
+    isCrossfadingRef.current = true;
+    try {
+      if (!(await setSource(incoming, nextSong, version))) return;
+      await incoming.play();
+    } catch {
+      if (version === generation.current) {
+        isCrossfadingRef.current = false;
+        if (outgoing.ended) handleNext();
+      }
+      return;
+    }
+    if (version !== generation.current) return;
+    if (fromQueue) setQueue(prev => prev.slice(1));
+    activeDeckRef.current = nextDeck;
+    setCurrentTime(0);
+    setCurrentSong(nextSong);
+    const seconds = Math.max(0.01, Math.min(crossfadeSeconds, outgoing.duration - outgoing.currentTime));
+    audioEngine.crossfadeToDeck(nextDeck, seconds);
+    window.setTimeout(() => {
+      if (version !== generation.current) return;
+      outgoing.pause();
+      isCrossfadingRef.current = false;
+      if (incoming.ended) handleNext();
+    }, seconds * 1000);
+  };
+
+  const togglePlay = () => currentSong ? handlePlaySong(currentSong) : Promise.resolve();
 
   const handleNext = () => {
-    if (!currentSong || songs.length === 0) return;
-    const currentIndex = songs.findIndex((s) => s.id === currentSong.id);
-    const nextSong = songs[(currentIndex + 1) % songs.length];
-    handlePlaySong(nextSong);
+    const { nextSong, fromQueue } = getNextSongFromQueueOrCatalog();
+    if (!nextSong) return;
+    if (fromQueue) {
+      setQueue((prev) => prev.slice(1));
+    }
+    const target = activeDeckRef.current === 'A' ? audioBRef.current : audioARef.current;
+    if (!gapless.current && target && !target.error && prepared.current?.version === generation.current &&
+        prepared.current.id === nextSong.id && target.dataset.songId === String(nextSong.id) && target.readyState >= 2) {
+      activeDeckRef.current = activeDeckRef.current === 'A' ? 'B' : 'A';
+      target.currentTime = 0;
+      pauseDecks();
+      const version = generation.current;
+      setCurrentTime(0);
+      setCurrentSong(nextSong);
+      target.play().then(() => {
+        if (version === generation.current) setIsPlaying(true);
+      }).catch(() => {
+        if (version === generation.current) setError(t('Playback failed','Lagu gagal diputar'));
+      });
+      return;
+    }
+    handlePlaySong(nextSong, true);
+  };
+
+  fallbackRef.current = handleNext;
+  const seek = (time: number) => {
+    const target = Math.min(duration, Math.max(0, time));
+    if (currentSong && bufferSong === currentSong.id) {
+      if (isPlaying) void handlePlaySong(currentSong, true, target);
+      else setCurrentTime(target);
+    } else {
+      const deck = getActiveAudio();
+      if (deck && duration) deck.currentTime = target;
+    }
   };
 
   const handlePrev = () => {
     if (!currentSong || songs.length === 0) return;
-    const currentIndex = songs.findIndex((s) => s.id === currentSong.id);
-    const prevSong = songs[(currentIndex - 1 + songs.length) % songs.length];
-    handlePlaySong(prevSong);
+    const pool = collection?.songs?.length ? collection.songs : songs;
+    const index = pool.findIndex(s => s.id === currentSong.id);
+    handlePlaySong(pool[(index - 1 + pool.length) % pool.length], true);
+  };
+
+  const handleReorderQueue = (fromIdx: number, toIdx: number) => {
+    setQueue((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleGenerateQuickMix = () => {
+    if (songs.length === 0) return;
+    const pool = songs.filter((s) => s.id !== currentSong?.id);
+    const sameGenre = currentSong
+      ? pool.filter((s) => s.genre.toLowerCase() === currentSong.genre.toLowerCase())
+      : [];
+    const others = pool.filter((s) => !sameGenre.includes(s));
+    const shuffled = [...sameGenre.sort(() => Math.random() - 0.5), ...others.sort(() => Math.random() - 0.5)];
+    setQueue(shuffled.slice(0, 10));
   };
 
   const isFavorite = (songId: number) => {
@@ -194,11 +577,13 @@ export default function App() {
         setFavorites([...favorites, song]);
       }
     } catch (err) {
-      console.error(err);
+      setError(t('Could not update favorites', 'Favorit gagal diperbarui'));
     }
   };
 
   const handleOpenArtist = (artist: Artist) => {
+    setCollection(null);
+    document.querySelector('main')?.scrollTo(0, 0);
     setSelectedArtist(artist);
     setActiveTab('artist');
   };
@@ -209,136 +594,256 @@ export default function App() {
     return `${mins}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const filteredSongs = searchQuery
-    ? songs.filter(
-        (s) =>
-          s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          s.artist_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          s.genre.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : songs;
+  const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const terms = normalize(searchQuery).trim().split(/\s+/);
+  const filteredSongs = collection?.songs ?? songs.filter(song => {
+    const text = normalize([song.title, song.album_title, song.artist_name, song.genre].join(' '));
+    return terms.every(term => text.includes(term));
+  });
 
   const artistSongs = selectedArtist
     ? songs.filter((s) => s.artist_id === selectedArtist.id)
     : [];
 
-  const currentLyrics = currentSong ? SAMPLE_LYRICS[currentSong.title] || [
-    '[00:00.00] Enjoy the instrumental rhythms of VYNZA',
-    '[00:20.00] Feel every beat flowing through your mind',
-    '[00:40.00] High fidelity audio streaming'
-  ] : [];
+  const currentLyrics = currentSong?.lyrics ? currentSong.lyrics.split('\n') :
+    (currentSong?.audio_url.startsWith('https://www.soundhelix.com/examples/') && SAMPLE_LYRICS[currentSong.title]) || ['[00:00.00] ' + t('No lyrics yet','Lirik belum tersedia')];
+
+  const parsedCurrentLyrics = parseLrc(currentLyrics);
+  const activeLyricIdx = getActiveLyricIndex(parsedCurrentLyrics, currentTime);
+  const activeLyricText =
+    activeLyricIdx >= 0 ? parsedCurrentLyrics[activeLyricIdx]?.text || '' : '';
+
+  // Sync Floating PiP Mini-Player
+  useEffect(() => {
+    updateFloatingMiniPlayer(currentSong, isPlaying, activeLyricText, {
+      onTogglePlay: togglePlay,
+      onNext: handleNext,
+      onPrev: handlePrev,
+    });
+  }, [currentSong?.id, isPlaying, activeLyricText]);
+
+  // Global Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (e.key === 'Escape') {
+        setShowLyricsModal(false);
+        setShowEqModal(false);
+        setShowQueueDrawer(false);
+        setShowAuthModal(false);
+        setShowImportModal(false);
+        setPlaylistPickerSong(null);
+        setCreatingPlaylist(false);
+        setSongToDelete(null);
+        return;
+      }
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (tag === 'BUTTON' && e.code === 'Space') return;
+
+      if (e.code === 'Space') {
+        if (!showLyricsModal) {
+          e.preventDefault();
+          togglePlay();
+        }
+      } else if (e.key === 'ArrowRight') {
+        seek(currentTime + 5);
+      } else if (e.key === 'ArrowLeft') {
+        seek(currentTime - 5);
+      } else if (e.key.toLowerCase() === 'n') {
+        handleNext();
+      } else if (e.key.toLowerCase() === 'p') {
+        handlePrev();
+      } else if (e.key.toLowerCase() === 'm') {
+        const nextVol = volume > 0 ? 0 : 0.8;
+        setVolume(nextVol);
+        if (audioARef.current) audioARef.current.volume = nextVol;
+        if (audioBRef.current) audioBRef.current.volume = nextVol;
+      } else if (e.key.toLowerCase() === 'l') {
+        setShowLyricsModal((prev) => !prev);
+      } else if (e.key.toLowerCase() === 'e') {
+        setShowEqModal((prev) => !prev);
+      } else if (e.key.toLowerCase() === 'q') {
+        setShowQueueDrawer((prev) => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const handleDeckTimeUpdate = (deck: 'A' | 'B', el: HTMLAudioElement) => {
+    if (gapless.current || activeDeckRef.current !== deck || Number(el.dataset.songId) !== currentSong?.id) return;
+    const ct = el.currentTime;
+    const dur = el.duration || 0;
+    setCurrentTime(ct);
+    setDuration(dur);
+    if (!el.paused && !studio.repeat && !studio.shuffle && !crossfadeSeconds && dur > 0 && dur - ct < 8) {
+      void prepareNext();
+    }
+
+    if (
+      !el.paused && !studio.repeat && crossfadeSeconds > 0 &&
+      dur > crossfadeSeconds * 2 &&
+      dur - ct <= crossfadeSeconds &&
+      !isCrossfadingRef.current
+    ) {
+      triggerCrossfadeToNext();
+    }
+  };
 
   return (
-    <div className="flex h-screen bg-[#09090c] text-zinc-100 flex-col overflow-hidden font-sans">
+    <Language.Provider value={t}>
+    <div data-theme={studio.theme} className="studio flex h-screen bg-surface-0 text-zinc-100 flex-col overflow-hidden font-sans selection:bg-white/20 selection:text-white">
       <audio
-        ref={audioRef}
-        src={currentSong ? api.getStreamUrl(currentSong.id) : ''}
-        onTimeUpdate={() => {
-          if (audioRef.current) {
-            setCurrentTime(audioRef.current.currentTime);
-            setDuration(audioRef.current.duration || 0);
-          }
+        ref={audioARef}
+        crossOrigin="anonymous" loop={studio.repeat}
+        onTimeUpdate={(e) => handleDeckTimeUpdate('A', e.currentTarget)}
+        onEnded={() => {
+          if (activeDeckRef.current === 'A' && !isCrossfadingRef.current) handleNext();
         }}
-        onEnded={handleNext}
+      />
+      <audio
+        ref={audioBRef}
+        crossOrigin="anonymous" loop={studio.repeat}
+        onTimeUpdate={(e) => handleDeckTimeUpdate('B', e.currentTarget)}
+        onEnded={() => {
+          if (activeDeckRef.current === 'B' && !isCrossfadingRef.current) handleNext();
+        }}
       />
 
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar */}
-        <aside className="w-64 bg-[#121217] flex flex-col justify-between border-r border-[#22222b] p-4">
+        <aside className="w-64 bg-surface-1 flex flex-col justify-between border-r border-edge p-4 shrink-0">
           <div>
-            <div className="flex items-center space-x-3 px-2 py-4 mb-6">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-600/30">
-                <Music2 className="w-5 h-5 text-white" />
+            {/* Brand */}
+            <div className="flex items-center space-x-3 px-2.5 py-3 mb-7">
+              <div className="w-9 h-9 rounded-xl glass flex items-center justify-center">
+                <Music2 className="w-4 h-4 text-white" />
               </div>
               <div>
-                <span className="text-xl font-black tracking-wider text-white">VYNZA</span>
-                <span className="block text-[10px] text-purple-400 font-semibold tracking-widest uppercase">Web Player</span>
+                <span className="font-display text-lg font-extrabold tracking-[0.2em] text-white">VYNZA</span>
+                <span className="block text-[9px] text-zinc-500 font-medium tracking-[0.22em] uppercase">
+                  {t('Studio Player','Pemutar Studio')}
+                </span>
               </div>
             </div>
 
+            {/* Navigation */}
             <nav className="space-y-1">
               <button
-                onClick={() => setActiveTab('home')}
-                className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+                onClick={() => { setCollection(null); setSearchQuery(''); setActiveTab('home'); }}
+                className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 border ${
                   activeTab === 'home'
-                    ? 'bg-purple-600/20 text-purple-400 border border-purple-500/30'
-                    : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40'
+                    ? 'glass-active text-white'
+                    : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.03]'
                 }`}
               >
                 <Home className="w-4 h-4" />
-                <span>Home</span>
+                <span>{t('Home','Beranda')}</span>
               </button>
 
               <button
-                onClick={() => setActiveTab('search')}
-                className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+                onClick={() => { setCollection(null); setActiveTab('search'); }}
+                className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 border ${
                   activeTab === 'search'
-                    ? 'bg-purple-600/20 text-purple-400 border border-purple-500/30'
-                    : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40'
+                    ? 'glass-active text-white'
+                    : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.03]'
                 }`}
               >
                 <Compass className="w-4 h-4" />
-                <span>Explore & Search</span>
+                <span>{t('Explore & Search','Jelajah dan cari')}</span>
               </button>
 
               <button
                 onClick={() => {
-                  if (!token) setShowAuthModal(true);
-                  else setActiveTab('library');
+                  if (!token && !offlineIds.length) setShowAuthModal(true);
+                  else { setCollection(null); setActiveTab('library'); }
                 }}
-                className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+                className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 border ${
                   activeTab === 'library'
-                    ? 'bg-purple-600/20 text-purple-400 border border-purple-500/30'
-                    : 'text-zinc-400 hover:text-white hover:bg-zinc-800/40'
+                    ? 'glass-active text-white'
+                    : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.03]'
                 }`}
               >
                 <Library className="w-4 h-4" />
-                <span>Your Library</span>
+                <span>{t('Your Library','Koleksi kamu')}</span>
+              </button>
+
+              <button
+                hidden={user?.role !== 'admin'} onClick={() => setShowImportModal(true)}
+                className="w-full flex items-center space-x-3 px-3 py-2.5 rounded-xl text-[13px] font-medium glass glass-hover text-zinc-200 hover:text-white transition-all duration-200 mt-3"
+              >
+                <Upload className="w-4 h-4 text-zinc-300" />
+                <span>+ {t('Import tracks','Impor lagu')}</span>
               </button>
             </nav>
 
+            {/* Offline Status */}
+            <div className="mt-4 px-3 flex items-center justify-between text-[11px] text-zinc-500">
+              <span className="flex items-center gap-1.5">
+                {isOfflineMode ? (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5 text-zinc-300" />
+                    <span className="text-zinc-300 font-medium">{t('Offline Mode','Mode offline')}</span>
+                  </>
+                ) : (
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {offlineIds.length} {t('downloaded','unduhan')}
+                  </span>
+                )}
+              </span>
+            </div>
+
+            {/* Playlists */}
             <div className="mt-8">
-              <div className="flex items-center justify-between px-3 text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                <span>Playlists</span>
-                <PlusCircle className="w-4 h-4 cursor-pointer hover:text-white transition" />
+              <div className="flex items-center justify-between px-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-[0.18em]">
+                <span>{t('Playlists','Playlist')}</span>
+                <PlusCircle
+                  onClick={() => {
+                    if (!token) setShowAuthModal(true);
+                    else setCreatingPlaylist(true);
+                  }}
+                  className="w-3.5 h-3.5 cursor-pointer text-zinc-500 hover:text-white transition"
+                />
               </div>
-              <div className="mt-2 space-y-1 overflow-y-auto max-h-48 pr-1">
+              <div className="mt-2.5 space-y-0.5 overflow-y-auto max-h-48 pr-1">
                 {playlists.length > 0 ? (
                   playlists.map((pl) => (
-                    <div
-                      key={pl.id}
-                      className="px-3 py-2 rounded text-xs text-zinc-400 hover:text-white hover:bg-zinc-800/30 cursor-pointer truncate"
+                    <button
+                      key={pl.id} onClick={() => openPlaylist(pl.id)}
+                      className="block w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/[0.04] cursor-pointer truncate transition"
                     >
                       {pl.title}
-                    </div>
+                    </button>
                   ))
                 ) : (
                   <div className="px-3 py-2 text-xs text-zinc-600">
-                    {token ? 'No playlists created' : 'Sign in to create playlists'}
+                    {token ? t('No playlists yet','Belum ada playlist') : t('Sign in to create playlists','Masuk untuk membuat playlist')}
                   </div>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="pt-4 border-t border-[#22222b]">
+          {/* User Profile / Auth */}
+          <div className="pt-4 border-t border-edge">
             {user ? (
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center space-x-2.5 min-w-0">
                   <img
                     src={user.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100'}
                     alt="avatar"
-                    className="w-8 h-8 rounded-full border border-purple-500/40"
+                    className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15"
                   />
                   <div className="truncate">
-                    <p className="text-xs font-bold text-white truncate">{user.username}</p>
-                    <p className="text-[10px] text-zinc-400 capitalize">{user.role}</p>
+                    <p className="text-xs font-semibold text-white truncate">{user.username}</p>
+                    <p className="text-[10px] text-zinc-500 capitalize">{user.role}</p>
                   </div>
                 </div>
                 <button
                   onClick={handleLogout}
-                  title="Logout"
-                  className="p-1.5 text-zinc-400 hover:text-red-400 rounded-lg hover:bg-zinc-800/60 transition"
+                  title={t('Sign out','Keluar')}
+                  className="p-1.5 text-zinc-500 hover:text-white rounded-lg hover:bg-white/[0.06] transition"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -346,397 +851,874 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setShowAuthModal(true)}
-                className="w-full flex items-center justify-center space-x-2 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 rounded-lg text-xs font-bold shadow-lg shadow-purple-600/20 transition"
+                className="w-full flex items-center justify-center space-x-2 py-2.5 bg-white text-black hover:bg-zinc-200 rounded-xl text-xs font-semibold transition"
               >
-                <LogIn className="w-4 h-4" />
-                <span>Sign In</span>
+                <LogIn className="w-3.5 h-3.5" />
+                <span>{t('Sign In','Masuk')}</span>
               </button>
             )}
           </div>
         </aside>
 
         {/* Main Content Area */}
-        <main className="flex-1 flex flex-col overflow-y-auto bg-gradient-to-b from-[#14141c] to-[#0a0a0d] p-8">
-          <div className="flex items-center justify-between pb-6">
-            <div className="relative w-96">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-3" />
-              <input
-                type="text"
-                placeholder="Search tracks, artists, genres..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-[#1b1b24] text-sm text-zinc-200 pl-10 pr-4 py-2 rounded-full border border-zinc-700/50 focus:border-purple-500 focus:outline-none transition"
+        <main className="flex-1 flex flex-col overflow-y-auto bg-surface-0 relative">
+          {/* Dynamic Ambient Glow from Currently Playing Cover Art */}
+          {currentSong?.cover_url && (
+            <div className="pointer-events-none fixed top-0 left-64 right-0 h-96 overflow-hidden z-0">
+              <div
+                className="ambient-glow"
+                style={{
+                  backgroundImage: `url(${currentSong.cover_url})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                }}
               />
+              <div className="absolute inset-0 bg-gradient-to-b from-transparent via-surface-0/75 to-surface-0" />
             </div>
-            <div className="flex items-center space-x-3">
-              <button
-                onClick={() => setShowLyricsModal(true)}
-                className="flex items-center space-x-1.5 text-xs font-medium text-purple-300 bg-purple-900/40 hover:bg-purple-800/50 border border-purple-700/40 px-3 py-1.5 rounded-full transition"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Lyrics View</span>
-              </button>
-            </div>
-          </div>
+          )}
 
-          {/* Artist Page View */}
-          {activeTab === 'artist' && selectedArtist ? (
-            <div>
-              <button
-                onClick={() => setActiveTab('home')}
-                className="flex items-center space-x-2 text-xs text-zinc-400 hover:text-white mb-6 transition"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to Overview</span>
-              </button>
-
-              <div className="flex items-center space-x-6 mb-8 p-6 rounded-2xl bg-gradient-to-r from-purple-950/40 to-transparent border border-purple-800/30">
-                <img
-                  src={selectedArtist.image_url}
-                  alt={selectedArtist.name}
-                  className="w-32 h-32 rounded-full object-cover shadow-2xl border-2 border-purple-500"
+          <div className="relative z-10 px-8 py-7 max-w-6xl w-full mx-auto">
+            <nav className="studio-nav">
+              <button onClick={() => { setActiveTab('home'); setCollection(null); setSearchQuery(''); }}>{t('Home','Beranda')}</button>
+              <button onClick={() => { setActiveTab('search'); setCollection(null); }}>{t('Explore','Jelajah')}</button>
+              <button onClick={() => { setCollection(null); if (token || offlineIds.length) setActiveTab('library'); else setShowAuthModal(true); }}>{t('Library','Koleksi')}</button>
+              <button aria-expanded={profile} onClick={() => setProfile(!profile)}>{user?.username || t('Settings','Setelan')}</button>
+            </nav>
+            {profile && <section className="studio-panel">
+              {user && token && <Profile key={user.id} token={token} user={user} update={setUser} t={t} />}
+              <strong>{user?.email || 'VYNZA'}</strong>
+              <button onClick={() => user ? handleLogout() : setShowAuthModal(true)}>{user ? t('Sign out','Keluar') : t('Sign in','Masuk')}</button>
+              <select aria-label="Theme" value={studio.theme} onChange={e => studio.setTheme(e.target.value)}>
+                {['Midnight Violet','Light','AMOLED','Adaptive'].map(x => <option key={x}>{x}</option>)}
+              </select>
+              <button onClick={studio.changeLanguage}>{t('Bahasa Indonesia','English')}</button>
+              {token && <button onClick={() => playback.commands.current.refresh()}>{t('Refresh playback','Muat posisi terbaru')}</button>}
+              {token && <button onClick={() => setCreatingPlaylist(true)}>+ {t('New playlist','Playlist baru')}</button>}
+              {playlists.map(p => <button key={p.id} onClick={() => openPlaylist(p.id)}>{p.title}</button>)}
+            </section>}
+            {error && <button role="alert" className="studio-link" onClick={loadCatalog}>{error} &middot; {t('Retry','Coba lagi')}</button>}
+            {isOfflineMode && <p role="status">{t('Offline: downloads only','Offline: hanya unduhan')}</p>}
+            {token && playback.status === 'offline' && <p role="status">{t('Sync unavailable','Sinkronisasi tidak tersedia')}</p>}
+            {token && playback.status === 'conflict' && <p role="alert">{t('Playback changed on another device','Pemutaran berubah di perangkat lain')}</p>}
+            {token && savedSong && playback.saved && (!isPlaying || playback.status === 'conflict') &&
+              <button className="resume-card" onClick={resumeSaved}>
+                <Play size={15} /> {t('Resume','Lanjutkan')} &middot; {savedSong.title} &middot; {formatTime(playback.saved.position)}
+              </button>}
+            {/* Top Bar */}
+            <div className="flex items-center justify-between pb-8 gap-4">
+              <div className="relative w-full max-w-sm">
+                <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder={t('Tracks, artists, albums, genres...', 'Lagu, artis, album, genre...')}
+                  value={searchQuery}
+                  onChange={(e) => { setCollection(null); setActiveTab('search'); setSearchQuery(e.target.value); }}
+                  className="w-full glass text-xs text-zinc-100 placeholder:text-zinc-500 pl-10 pr-4 py-2.5 rounded-full focus:border-white/25 focus:outline-none transition"
                 />
-                <div>
-                  <span className="text-xs font-bold text-purple-400 uppercase tracking-widest">Verified Artist</span>
-                  <h1 className="text-4xl font-extrabold text-white mt-1 mb-2">{selectedArtist.name}</h1>
-                  <p className="text-sm text-zinc-300 max-w-xl">{selectedArtist.bio}</p>
-                </div>
               </div>
+              <div className="flex items-center space-x-2.5 shrink-0">
+                <button
+                  onClick={() => setShowLyricsModal(true)}
+                  className="flex items-center space-x-1.5 text-xs font-medium text-zinc-300 hover:text-white glass glass-hover px-3.5 py-2 rounded-full transition"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{t('Zen Lyrics','Lirik Zen')}</span>
+                </button>
+              </div>
+            </div>
 
-              <h3 className="text-xl font-bold mb-4">Top Discography Tracks</h3>
-              <div className="bg-[#13131a] rounded-xl border border-[#21212b] overflow-hidden">
-                <table className="w-full text-left text-sm text-zinc-400">
-                  <tbody className="divide-y divide-[#1e1e28]">
-                    {artistSongs.map((song, idx) => (
-                      <tr
+            {/* Artist Page View */}
+            {activeTab === 'artist' && selectedArtist ? (
+              <div>
+                <button
+                  onClick={() => { setCollection(null); setSearchQuery(''); setActiveTab('home'); }}
+                  className="flex items-center space-x-2 text-xs text-zinc-400 hover:text-white mb-6 transition"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{t('Back to Overview','Kembali')}</span>
+                </button>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-6 mb-10 p-6 rounded-2xl glass">
+                  <img
+                    src={selectedArtist.image_url}
+                    alt={selectedArtist.name}
+                    className="w-28 h-28 rounded-full object-cover shadow-2xl ring-1 ring-white/10"
+                  />
+                  <div>
+                    <span className="text-[10px] font-semibold text-zinc-400 uppercase tracking-[0.2em]">
+                      {t('Artist','Artis')}
+                    </span>
+                    <h1 className="font-display text-4xl font-extrabold text-white mt-1 mb-2 tracking-tight">
+                      {selectedArtist.name}
+                    </h1>
+                    <p className="text-sm text-zinc-400 max-w-xl leading-relaxed">{selectedArtist.bio}</p>
+                  </div>
+                </div>
+
+                <h3 className="font-display text-lg font-bold text-white mb-4">{t('Discography','Diskografi')}</h3>
+                <div className="space-y-1">
+                  {artistSongs.map((song, idx) => {
+                    const isCurrent = currentSong?.id === song.id;
+                    return (
+                      <div
                         key={song.id}
                         onClick={() => handlePlaySong(song)}
-                        className="hover:bg-[#1c1c27] transition group cursor-pointer"
+                        className={`flex items-center justify-between px-4 py-2.5 rounded-xl transition group cursor-pointer ${
+                          isCurrent ? 'glass-active' : 'hover:bg-white/[0.03]'
+                        }`}
                       >
-                        <td className="py-3 px-4 w-12 text-center text-xs">{idx + 1}</td>
-                        <td className="py-3 px-4 flex items-center space-x-3">
-                          <img src={song.cover_url} alt="" className="w-10 h-10 rounded-md object-cover" />
-                          <div>
-                            <div className="text-white font-semibold">{song.title}</div>
+                        <div className="flex items-center space-x-4 min-w-0">
+                          <div className="w-6 flex items-center justify-center text-xs text-zinc-500 font-mono">
+                            {isCurrent && isPlaying ? (
+                              <div className="eq-bars text-white">
+                                <span />
+                                <span />
+                                <span />
+                              </div>
+                            ) : (
+                              <span>{idx + 1}</span>
+                            )}
+                          </div>
+                          <img src={song.cover_url} alt="" className="w-10 h-10 rounded-lg object-cover" />
+                          <div className="min-w-0">
+                            <div className={`text-sm font-medium truncate ${isCurrent ? 'text-white' : 'text-zinc-200'}`}>
+                              {song.title}
+                            </div>
                             <div className="text-xs text-zinc-500">{song.genre}</div>
                           </div>
-                        </td>
-                        <td className="py-3 px-4 text-xs font-mono text-right">{song.play_count.toLocaleString()} plays</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : activeTab === 'home' ? (
-            <>
-              {/* Featured Banner */}
-              <div className="relative rounded-2xl overflow-hidden p-8 mb-8 bg-gradient-to-r from-purple-900/60 via-indigo-900/40 to-black border border-purple-800/30">
-                <div className="max-w-xl">
-                  <span className="text-xs font-bold uppercase tracking-widest text-purple-400">Featured Album</span>
-                  <h1 className="text-3xl font-extrabold text-white mt-2 mb-3">Neon Horizon</h1>
-                  <p className="text-zinc-300 text-sm mb-6 leading-relaxed">
-                    Immerse yourself into high-octane synthwave aesthetics and electronic beats curated for the next generation of sound.
-                  </p>
-                  <button
-                    onClick={() => songs[0] && handlePlaySong(songs[0])}
-                    className="px-6 py-2.5 bg-purple-600 hover:bg-purple-500 font-semibold text-sm rounded-full flex items-center space-x-2 shadow-lg shadow-purple-600/40 transition"
-                  >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>Play Featured Track</span>
-                  </button>
+                        </div>
+                        <span className="text-xs font-mono text-zinc-500">
+                          {song.play_count.toLocaleString()} plays
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
+            ) : activeTab === 'library' ? (
+              <div className="space-y-10">
+                <div>
+                  <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-[0.2em]">
+                    {t('Collection','Koleksi')}
+                  </span>
+                  <h1 className="font-display text-3xl font-extrabold text-white mt-1">{t('Your Library','Koleksi kamu')}</h1>
+                </div>
 
-              {/* Songs List */}
-              <div className="mb-8">
-                <h2 className="text-xl font-bold text-white mb-4">
-                  {searchQuery ? 'Search Results' : 'Trending Now'}
-                </h2>
-                <div className="bg-[#13131a] rounded-xl border border-[#21212b] overflow-hidden">
-                  <table className="w-full text-left text-sm text-zinc-400">
-                    <thead className="bg-[#181822] text-xs uppercase tracking-wider text-zinc-500 border-b border-[#21212b]">
-                      <tr>
-                        <th className="py-3 px-4 w-12 text-center">#</th>
-                        <th className="py-3 px-4">Title</th>
-                        <th className="py-3 px-4 hidden md:table-cell">Album</th>
-                        <th className="py-3 px-4 hidden sm:table-cell">Genre</th>
-                        <th className="py-3 px-4 text-right">Plays</th>
-                        <th className="py-3 px-4 w-16"></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#1e1e28]">
-                      {filteredSongs.map((song, idx) => {
-                        const isCurrent = currentSong?.id === song.id;
-                        return (
-                          <tr
-                            key={song.id}
-                            className={`hover:bg-[#1c1c27] transition group cursor-pointer ${
-                              isCurrent ? 'bg-purple-900/10 text-purple-400 font-semibold' : ''
-                            }`}
-                          >
-                            <td className="py-3 px-4 text-center">
-                              <button
-                                onClick={() => handlePlaySong(song)}
-                                className="w-6 h-6 flex items-center justify-center rounded hover:text-white"
-                              >
-                                {isCurrent && isPlaying ? (
-                                  <Pause className="w-4 h-4 text-purple-400 fill-purple-400" />
-                                ) : (
-                                  <span className="group-hover:hidden text-xs">{idx + 1}</span>
-                                )}
-                                {(!isCurrent || !isPlaying) && (
-                                  <Play className="w-3.5 h-3.5 hidden group-hover:block text-purple-400 fill-purple-400" />
-                                )}
-                              </button>
-                            </td>
-                            <td className="py-3 px-4 flex items-center space-x-3">
-                              <img src={song.cover_url} alt="" className="w-10 h-10 rounded-md object-cover" />
-                              <div className="truncate">
-                                <div className={`truncate ${isCurrent ? 'text-purple-400' : 'text-white'}`}>
-                                  {song.title}
-                                </div>
-                                <div
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const art = artists.find((a) => a.id === song.artist_id);
-                                    if (art) handleOpenArtist(art);
-                                  }}
-                                  className="text-xs text-zinc-500 hover:text-purple-400 hover:underline cursor-pointer truncate"
-                                >
-                                  {song.artist_name}
+                {/* Offline Cached Tracks */}
+                <div>
+                  <h2 className="font-display text-base font-bold text-white mb-3 flex items-center gap-2">
+                    <span>{t('Offline Saved','Unduhan')}</span>
+                    <span className="text-xs font-mono text-zinc-500 font-normal">({offlineIds.length})</span>
+                  </h2>
+                  {songs.filter((s) => offlineIds.includes(s.id)).length === 0 ? (
+                    <div className="glass rounded-2xl p-6 text-xs text-zinc-500">
+                      {t('No downloads yet. Select the download icon to listen offline.','Belum ada lagu yang disimpan offline. Klik ikon download pada lagu untuk memutar tanpa internet.')}
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {songs
+                        .filter((s) => offlineIds.includes(s.id))
+                        .map((song, idx) => {
+                          const isCurrent = currentSong?.id === song.id;
+                          return (
+                            <div
+                              key={song.id}
+                              onClick={() => handlePlaySong(song)}
+                              className={`flex items-center justify-between px-4 py-2.5 rounded-xl transition cursor-pointer ${
+                                isCurrent ? 'glass-active' : 'hover:bg-white/[0.03]'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-4 min-w-0">
+                                <span className="w-5 text-center text-xs font-mono text-zinc-500">{idx + 1}</span>
+                                <img src={song.cover_url} alt="" className="w-10 h-10 rounded-lg object-cover" />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-white truncate">{song.title}</p>
+                                  <p className="text-xs text-zinc-500 truncate">{song.artist_name}</p>
                                 </div>
                               </div>
-                            </td>
-                            <td className="py-3 px-4 hidden md:table-cell text-zinc-400 text-xs truncate">
+                              <CheckCircle2 className="w-4 h-4 text-zinc-300 shrink-0" />
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Favorites */}
+                <div>
+                  <h2 className="font-display text-base font-bold text-white mb-3 flex items-center gap-2">
+                    <span>{t('Liked Tracks','Lagu favorit')}</span>
+                    <span className="text-xs font-mono text-zinc-500 font-normal">({favorites.length})</span>
+                  </h2>
+                  {favorites.length === 0 ? (
+                    <div className="glass rounded-2xl p-6 text-xs text-zinc-500">
+                      {t('No favorites yet.','Belum ada lagu favorit.')}
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {favorites.map((song, idx) => (
+                        <div
+                          key={song.id}
+                          onClick={() => handlePlaySong(song)}
+                          className="flex items-center justify-between px-4 py-2.5 rounded-xl hover:bg-white/[0.03] transition cursor-pointer"
+                        >
+                          <div className="flex items-center space-x-4 min-w-0">
+                            <span className="w-5 text-center text-xs font-mono text-zinc-500">{idx + 1}</span>
+                            <img src={song.cover_url} alt="" className="w-10 h-10 rounded-lg object-cover" />
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-white truncate">{song.title}</p>
+                              <p className="text-xs text-zinc-500 truncate">{song.artist_name}</p>
+                            </div>
+                          </div>
+                          <Heart className="w-4 h-4 text-white fill-white shrink-0" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <Discovery studio={studio} songs={songs} loading={loading} play={handlePlaySong} home={activeTab === 'home'} user={user} favorites={favorites} />
+                {/* Now Playing / Featured Spotlight */}
+                {activeTab === 'home' && (currentSong || songs[0]) && (
+                  <div className="relative rounded-3xl overflow-hidden p-7 mb-10 glass">
+                    <div className="flex flex-col md:flex-row md:items-center gap-7">
+                      <div className="relative shrink-0">
+                        <img
+                          src={(currentSong || songs[0]).cover_url}
+                          alt={(currentSong || songs[0]).title}
+                          className="w-36 h-36 md:w-44 md:h-44 rounded-2xl object-cover shadow-2xl ring-1 ring-white/10"
+                        />
+                      </div>
+                      <div className="max-w-xl">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-zinc-400">
+                          {isPlaying ? t('Now playing','Sedang diputar') : t('Featured track','Pilihan')}
+                        </span>
+                        <h1 className="font-display text-3xl md:text-4xl font-extrabold text-white mt-1.5 mb-2 tracking-tight">
+                          {(currentSong || songs[0]).title}
+                        </h1>
+                        <p className="text-zinc-400 text-sm mb-6 leading-relaxed">
+                          {(currentSong || songs[0]).artist_name} · {(currentSong || songs[0]).album_title || 'Single'} ·{' '}
+                          <span className="text-zinc-500">{(currentSong || songs[0]).genre}</span>
+                        </p>
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => {
+                              const target = currentSong || songs[0];
+                              if (target) handlePlaySong(target);
+                            }}
+                            className="px-6 py-2.5 bg-white hover:bg-zinc-200 text-black font-semibold text-xs rounded-full flex items-center space-x-2 transition"
+                          >
+                            {isPlaying && currentSong ? (
+                              <>
+                                <Pause className="w-3.5 h-3.5 fill-black" />
+                                <span>{t('Pause','Jeda')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-black" />
+                                <span>{t('Play Track','Putar lagu')}</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => setShowLyricsModal(true)}
+                            className="px-4 py-2.5 glass glass-hover text-zinc-300 hover:text-white text-xs font-medium rounded-full transition"
+                          >
+                            {t('Open Zen Mode','Buka mode Zen')}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {collection && <section className="collection-hero">
+                  {collection.cover_url && <img src={collection.cover_url} alt="" />}
+                  <div>
+                    <button onClick={() => { setCollection(null); setActiveTab('home'); }}>
+                      {t('Back to home','Kembali ke beranda')}
+                    </button>
+                    <h1>{collection.title}</h1>
+                    <p>{collection.user_id ? collection.description : filteredSongs[0]?.artist_name}</p>
+                    {filteredSongs.length > 0 && <button className="resume-card"
+                      onClick={() => void handlePlaySong(filteredSongs[0], true)}>
+                      <Play size={14}/>{t('Play from start','Putar dari awal')}
+                    </button>}
+                  </div>
+                </section>}
+                <div className="mb-10">
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="font-display text-lg font-bold text-white tracking-tight">
+                      {collection ? t('Tracks','Lagu') : (searchQuery
+                        ? t('Search Results','Hasil pencarian')
+                        : activeTab === 'search'
+                        ? t('Explore catalog','Jelajah katalog')
+                        : t('Tracks','Lagu'))}
+                    </h2>
+                    <span className="text-[11px] font-mono text-zinc-500">{filteredSongs.length} {t('tracks','lagu')}</span>
+                  </div>
+
+                  <div className="space-y-1">
+                    {!loading && !filteredSongs.length && <p>{t('No tracks found','Lagu tidak ditemukan')}</p>}
+                    {filteredSongs.map((song, idx) => {
+                      const isCurrent = currentSong?.id === song.id;
+                      const isCached = offlineIds.includes(song.id);
+                      const isFav = isFavorite(song.id);
+
+                      return (
+                        <div
+                          key={song.id}
+                          onClick={() => handlePlaySong(song)}
+                          tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && e.key === 'Enter') void handlePlaySong(song); }}
+                          className={`song-row group flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all duration-150 cursor-pointer border ${
+                            isCurrent
+                              ? 'glass-active'
+                              : 'border-transparent hover:bg-white/[0.035] hover:border-white/[0.05]'
+                          }`}
+                        >
+                          {/* Left: Index/EQ + Cover + Title/Artist */}
+                          <div className="flex items-center space-x-4 min-w-0 flex-1">
+                            <div className="w-7 flex items-center justify-center shrink-0">
+                              {isCurrent && isPlaying ? (
+                                <div className="eq-bars text-white">
+                                  <span />
+                                  <span />
+                                  <span />
+                                </div>
+                              ) : (
+                                <>
+                                  <span className="group-hover:hidden text-xs font-mono text-zinc-500">
+                                    {idx + 1}
+                                  </span>
+                                  <Play className="w-3.5 h-3.5 hidden group-hover:block text-white fill-white" />
+                                </>
+                              )}
+                            </div>
+
+                            <img
+                              src={song.cover_url}
+                              alt=""
+                              className="w-10 h-10 rounded-lg object-cover shrink-0 ring-1 ring-white/10"
+                            />
+
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className={`text-sm font-medium truncate ${
+                                  isCurrent ? 'text-white font-semibold' : 'text-zinc-200'
+                                }`}
+                              >
+                                {song.title}
+                              </div>
+                              <div
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const art = artists.find((a) => a.id === song.artist_id);
+                                  if (art) handleOpenArtist(art);
+                                }}
+                                className="text-xs text-zinc-500 hover:text-zinc-200 hover:underline cursor-pointer truncate inline-block max-w-full"
+                              >
+                                {song.artist_name}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Middle: Album & Genre */}
+                          <div className="hidden md:flex items-center space-x-4 w-56 px-3 shrink-0">
+                            <span className="text-xs text-zinc-500 truncate flex-1">
                               {song.album_title || 'Single'}
-                            </td>
-                            <td className="py-3 px-4 hidden sm:table-cell">
-                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">
-                                {song.genre}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right text-xs text-zinc-400 font-mono">
-                              {song.play_count.toLocaleString()}
-                            </td>
-                            <td className="py-3 px-4 text-right">
+                            </span>
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-surface-5 text-zinc-400 shrink-0">
+                              {song.genre}
+                            </span>
+                          </div>
+
+                          {/* Right: Hover Actions + Play Count */}
+                          <div className="flex items-center space-x-3 shrink-0">
+                            <div
+                              className={`flex items-center space-x-1 transition-opacity duration-150 ${
+                                isCurrent || isCached || isFav
+                                  ? 'opacity-100'
+                                  : 'opacity-0 group-hover:opacity-100'
+                              }`}
+                            >
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleOffline(song);
+                                }}
+                                title={
+                                  isCached
+                                    ? t('Remove download','Hapus unduhan')
+                                    : t('Download','Unduh lagu')
+                                }
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] transition"
+                              >
+                                {isCached ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-200" />
+                                ) : (
+                                  <Download className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setQueue((prev) => [...prev, song]);
+                                }}
+                                title={t('Add to queue','Tambah ke antrean')}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] transition"
+                              >
+                                <ListPlus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!token) setShowAuthModal(true);
+                                  else setPlaylistPickerSong(song);
+                                }}
+                                title={t('Add to playlist','Tambah ke playlist')}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] transition"
+                              >
+                                <FolderPlus className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   toggleFav(song);
                                 }}
-                                className="p-1 hover:text-purple-400 transition"
+                                aria-label={t('Favorite','Favorit')} aria-pressed={isFav}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] transition"
                               >
                                 <Heart
-                                  className={`w-4 h-4 ${
-                                    isFavorite(song.id) ? 'text-purple-500 fill-purple-500' : 'text-zinc-500'
+                                  className={`w-3.5 h-3.5 ${
+                                    isFav ? 'text-white fill-white' : ''
                                   }`}
                                 />
                               </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                              {!!collection?.user_id && <button title={t('Remove from playlist','Keluarkan dari playlist')}
+                                onClick={e => { e.stopPropagation(); void removeFromCollection(song); }}>
+                                <Trash2 size={15} />
+                              </button>}
+                              <button hidden={user?.role !== 'admin'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSongToDelete(song);
+                                }}
+                                title={t('Delete track','Hapus lagu')}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-white/[0.06] transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
 
-              {/* Popular Artists Clickable */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
-                <div>
-                  <h3 className="text-lg font-bold mb-3 text-white">Popular Artists (Click to View)</h3>
-                  <div className="grid grid-cols-3 gap-3">
-                    {artists.map((art) => (
-                      <div
-                        key={art.id}
-                        onClick={() => handleOpenArtist(art)}
-                        className="bg-[#14141c] hover:bg-[#1b1b26] p-3 rounded-xl border border-zinc-800/60 hover:border-purple-500/40 text-center cursor-pointer transition"
-                      >
-                        <img src={art.image_url} alt={art.name} className="w-16 h-16 rounded-full mx-auto object-cover mb-2 border border-purple-500/30" />
-                        <h5 className="text-xs font-bold text-white truncate">{art.name}</h5>
-                      </div>
-                    ))}
+                            <span className="text-xs text-zinc-500 font-mono w-14 text-right hidden sm:inline">
+                              {song.play_count.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div>
-                  <h3 className="text-lg font-bold mb-3 text-white">Top Albums</h3>
-                  <div className="grid grid-cols-3 gap-3">
-                    {albums.map((alb) => (
-                      <div key={alb.id} className="bg-[#14141c] p-3 rounded-xl border border-zinc-800/60 text-center">
-                        <img src={alb.cover_url} alt={alb.title} className="w-16 h-16 rounded-lg mx-auto object-cover mb-2" />
-                        <h5 className="text-xs font-bold text-white truncate">{alb.title}</h5>
-                        <p className="text-[10px] text-zinc-500 truncate">{alb.artist_name}</p>
-                      </div>
-                    ))}
+                {/* Artists & Albums Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mt-8 pb-6">
+                  <div>
+                    <h3 className="font-display text-base font-bold mb-3.5 text-white">{t('Artists','Artis')}</h3>
+                    <div className="grid grid-cols-3 gap-3">
+                      {artists.map((art) => (
+                        <div
+                          key={art.id}
+                          onClick={() => handleOpenArtist(art)}
+                          className="glass glass-hover p-3.5 rounded-2xl text-center cursor-pointer transition"
+                        >
+                          <img
+                            src={art.image_url}
+                            alt={art.name}
+                            className="w-16 h-16 rounded-full mx-auto object-cover mb-2.5 ring-1 ring-white/10"
+                          />
+                          <h5 className="text-xs font-semibold text-white truncate">{art.name}</h5>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 className="font-display text-base font-bold mb-3.5 text-white">{t('Albums','Album')}</h3>
+                    <div className="grid grid-cols-3 gap-3">
+                      {albums.map((alb) => (
+                        <button key={alb.id} onClick={() => openCollection({ id: alb.id, title: alb.title, songs: songs.filter(s => s.album_id === alb.id), user_id: 0, description: '', cover_url: alb.cover_url })} className="glass p-3.5 rounded-2xl text-center">
+                          <img
+                            src={alb.cover_url}
+                            alt={alb.title}
+                            className="w-16 h-16 rounded-xl mx-auto object-cover mb-2.5 ring-1 ring-white/10"
+                          />
+                          <h5 className="text-xs font-semibold text-white truncate">{alb.title}</h5>
+                          <p className="text-[10px] text-zinc-500 truncate mt-0.5">{alb.artist_name}</p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </>
-          ) : null}
+              </>
+            )}
+          </div>
         </main>
       </div>
 
-      {/* Lyrics Modal */}
-      {showLyricsModal && currentSong && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-6">
-          <div className="bg-[#14141e] border border-zinc-800 rounded-3xl p-8 max-w-lg w-full shadow-2xl relative">
-            <button
-              onClick={() => setShowLyricsModal(false)}
-              className="absolute top-4 right-4 text-zinc-400 hover:text-white text-lg font-bold"
-            >
-              ✕
-            </button>
-            <div className="flex items-center space-x-4 mb-6">
-              <img src={currentSong.cover_url} alt="" className="w-14 h-14 rounded-xl object-cover shadow-lg" />
-              <div>
-                <h3 className="text-lg font-bold text-white">{currentSong.title}</h3>
-                <p className="text-xs text-purple-400">{currentSong.artist_name}</p>
-              </div>
+      {/* Zen Mode Synced Karaoke Lyrics */}
+      <ZenLyricsModal
+        isOpen={showLyricsModal}
+        onClose={() => setShowLyricsModal(false)}
+        song={currentSong}
+        rawLyrics={currentLyrics}
+        currentTime={currentTime}
+        duration={duration}
+        isPlaying={isPlaying}
+        onTogglePlay={togglePlay}
+        onNext={handleNext}
+        onPrev={handlePrev}
+        onSeek={seek}
+      />
+
+      {/* Bottom Sticky Player Bar */}
+      <div className="glass border-t border-edge z-40">
+        <div className="px-6 pt-1.5 opacity-85">
+          <AudioVisualizer isPlaying={isPlaying} barCount={72} height={20} />
+        </div>
+        <div className="studio-tools">
+          <button aria-pressed={studio.shuffle} onClick={() => studio.setShuffle(!studio.shuffle)}>{t('Shuffle','Acak')}</button>
+          <button aria-pressed={studio.repeat} onClick={() => studio.setRepeat(!studio.repeat)}>{t('Repeat one','Ulang satu')}</button>
+          <select aria-label="Sleep timer" value={studio.minutes} onChange={e => studio.setMinutes(Number(e.target.value))}>
+            <option value={0}>{t('Sleep timer','Timer tidur')}</option>
+            {[5,15,30,45,60].map(n => <option key={n} value={n}>{n} min</option>)}
+          </select>
+          <select aria-label="Audio quality" title={t('Applies on next play','Berlaku saat pemutaran berikutnya')}
+            value={qualities.includes(quality) && !isOfflineMode ? quality : 'original'}
+            onChange={e => { localStorage.setItem('vynza.quality', e.target.value); setQuality(e.target.value); }}>
+            <option value="original">{t('Original','Asli')}</option>
+            {!isOfflineMode && qualities.map(q => <option key={q} value={q}>{q} kbps</option>)}
+          </select>
+          <button onClick={() => setShowLyricsModal(true)}>Zen</button>
+        </div>
+        <footer className="h-20 px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center space-x-3.5 w-1/4 min-w-[200px]">
+            {currentSong && (
+              <>
+                <img
+                  src={currentSong.cover_url}
+                  alt={currentSong.title}
+                  className="w-12 h-12 rounded-xl object-cover shadow-lg ring-1 ring-white/10"
+                />
+                <div className="truncate">
+                  <h4 className="text-sm font-semibold text-white truncate">{currentSong.title}</h4>
+                  <p className="text-xs text-zinc-400 truncate">{currentSong.artist_name}</p>
+                </div>
+                <button
+                  aria-label={t('Favorite','Favorit')} aria-pressed={isFavorite(currentSong.id)}
+                  onClick={() => toggleFav(currentSong)}
+                  className="p-1.5 text-zinc-500 hover:text-white transition"
+                >
+                  <Heart
+                    className={`w-4 h-4 ${
+                      isFavorite(currentSong.id) ? 'text-white fill-white' : ''
+                    }`}
+                  />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-col items-center w-2/4 max-w-xl">
+            <div className="flex items-center space-x-6 mb-1.5">
+              <button aria-label={t('Previous','Sebelumnya')} onClick={handlePrev} className="text-zinc-400 hover:text-white transition">
+                <SkipBack className="w-4 h-4" />
+              </button>
+              <button
+                aria-label={isPlaying ? t('Pause','Jeda') : t('Play','Putar')} onClick={togglePlay}
+                className="w-9 h-9 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition shadow-lg"
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 fill-black" />
+                ) : (
+                  <Play className="w-4 h-4 fill-black ml-0.5" />
+                )}
+              </button>
+              <button aria-label={t('Next','Berikutnya')} onClick={handleNext} className="text-zinc-400 hover:text-white transition">
+                <SkipForward className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="space-y-4 max-h-80 overflow-y-auto pr-2 text-center">
-              {currentLyrics.map((line, idx) => (
-                <p key={idx} className="text-base text-zinc-300 font-medium hover:text-purple-400 transition">
-                  {line.replace(/\[\d{2}:\d{2}\.\d{2}\]/, '').trim()}
-                </p>
-              ))}
+            <div className="w-full flex items-center space-x-3 text-[11px] text-zinc-500 font-mono">
+              <span>{formatTime(currentTime)}</span>
+              <input type="range" aria-label={t('Playback position','Posisi lagu')} min={0} step={0.1}
+                max={duration || 1} disabled={!duration} value={Math.min(currentTime, duration || 1)}
+                className="flex-1 min-w-0 cursor-pointer accent-violet-500"
+                onChange={e => seek(Number(e.target.value))} />
+              <span>{formatTime(duration)}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end space-x-2 w-1/4">
+            <button
+              onClick={() => setShowEqModal(true)}
+              title="VYNZA Studio DSP & Equalizer (E)"
+              className="p-2 text-zinc-400 hover:text-white hover:bg-white/[0.06] rounded-xl transition flex items-center space-x-1.5"
+            >
+              <Sliders className="w-4 h-4" />
+              <span className="text-[11px] font-medium hidden xl:inline">DSP</span>
+            </button>
+            <button
+              onClick={() => setShowQueueDrawer(true)}
+              title="Smart Queue & DJ Crossfade (Q)"
+              className="p-2 text-zinc-400 hover:text-white hover:bg-white/[0.06] rounded-xl transition relative"
+            >
+              <ListMusic className="w-4 h-4" />
+              {queue.length > 0 && (
+                <span className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-white text-[9px] font-bold text-black flex items-center justify-center">
+                  {queue.length}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() =>
+                toggleFloatingMiniPlayer(currentSong, isPlaying, activeLyricText, {
+                  onTogglePlay: togglePlay,
+                  onNext: handleNext,
+                  onPrev: handlePrev,
+                })
+              }
+              title="Floating PiP Mini-Player"
+              className="p-2 text-zinc-400 hover:text-white hover:bg-white/[0.06] rounded-xl transition"
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setShowLyricsModal(true)}
+              title="Zen Mode Lyrics (L)"
+              className="p-2 text-zinc-400 hover:text-white hover:bg-white/[0.06] rounded-xl transition"
+            >
+              <FileText className="w-4 h-4" />
+            </button>
+            <div className="flex items-center space-x-2 pl-1">
+              <Volume2 className="w-4 h-4 text-zinc-400" />
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={volume}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setVolume(val);
+                  if (audioARef.current) audioARef.current.volume = val;
+                  if (audioBRef.current) audioBRef.current.volume = val;
+                }}
+                className="w-20"
+              />
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      {/* Studio DSP Equalizer Modal */}
+      <EqualizerModal
+        isOpen={showEqModal}
+        onClose={() => setShowEqModal(false)}
+        isPlaying={isPlaying}
+      />
+
+      {/* Smart Queue & DJ Crossfade Drawer */}
+      <QueueDrawer
+        isOpen={showQueueDrawer}
+        onClose={() => setShowQueueDrawer(false)}
+        currentSong={currentSong}
+        queue={queue}
+        crossfadeSeconds={crossfadeSeconds}
+        onCrossfadeChange={value => {
+          setCrossfadeSeconds(value);
+          localStorage.setItem('vynza.crossfade', String(value));
+        }}
+        onPlayFromQueue={(song, index) => {
+          setQueue(prev => prev.filter((_, i) => i !== index));
+          void handlePlaySong(song, true);
+        }}
+        onReorderQueue={handleReorderQueue}
+        onRemoveFromQueue={(idx) =>
+          setQueue((prev) => prev.filter((_, i) => i !== idx))
+        }
+        onClearQueue={() => setQueue([])}
+        onGenerateQuickMix={handleGenerateQuickMix}
+      />
+
+      {/* Import Personal Music Modal */}
+      <ImportMusicModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        onImported={async () => {
+          await loadCatalog();
+        }}
+      />
+
+      {/* Add to Playlist Picker Modal */}
+      {(playlistPickerSong || creatingPlaylist) && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
+          <div className="bg-surface-3 border border-edge rounded-3xl p-6 w-full max-w-sm shadow-2xl">
+            <h3 className="font-display text-base font-bold text-white mb-1">{creatingPlaylist ? t('New playlist','Playlist baru') : t('Add to playlist','Tambah ke playlist')}</h3>
+            {playlistError && <p role="alert">{playlistError}</p>}
+            <p className="text-xs text-zinc-400 mb-5 truncate">{playlistPickerSong?.title}</p>
+
+            <div className="space-y-1.5 max-h-48 overflow-y-auto mb-4">
+              {!playlistPickerSong ? null : playlists.length === 0 ? (
+                <p className="text-xs text-zinc-500">{t('No playlists yet. Create one below.','Belum ada playlist. Buat playlist baru di bawah.')}</p>
+              ) : (
+                playlists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    onClick={async () => {
+                      if (!token) return;
+                      try { await api.addSongToPlaylist(token, pl.id, playlistPickerSong.id); }
+                      catch { setPlaylistError(t('Could not add track','Gagal menambahkan lagu')); return; }
+                      setPlaylistError('');
+                      if (collection?.user_id && collection.id === pl.id) void openPlaylist(pl.id);
+                      setPlaylistPickerSong(null);
+                    }}
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl glass glass-hover text-xs font-medium text-white transition"
+                  >
+                    {pl.title}
+                  </button>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!token || !newPlaylistTitle.trim()) return;
+                try {
+                const created = await api.createPlaylist(token, newPlaylistTitle.trim(), 'Personal Mix');
+                setPlaylists((prev) => [created, ...prev]);
+                if (playlistPickerSong) await api.addSongToPlaylist(token, created.id, playlistPickerSong.id);
+                setCreatingPlaylist(false);
+                setPlaylistError('');
+                setNewPlaylistTitle('');
+                setPlaylistPickerSong(null);
+                } catch { setPlaylistError(t('Check the playlist and try again','Periksa playlist dan coba lagi')); }
+              }}
+              className="flex space-x-2 mb-3"
+            >
+              <input
+                type="text"
+                placeholder={t('New playlist...', 'Buat playlist baru...')}
+                value={newPlaylistTitle}
+                onChange={(e) => setNewPlaylistTitle(e.target.value)}
+                className="flex-1 bg-surface-4 border border-edge rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 bg-white hover:bg-zinc-200 rounded-xl text-xs font-semibold text-black transition"
+              >
+                {t('Create','Buat')}
+              </button>
+            </form>
+
+            <button
+              onClick={() => { setPlaylistPickerSong(null); setCreatingPlaylist(false); setPlaylistError(''); }}
+              className="w-full py-2 glass glass-hover rounded-xl text-xs font-medium text-zinc-300 transition"
+            >
+              {t('Close','Tutup')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Song Confirmation Modal */}
+      {songToDelete && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
+          <div className="bg-surface-3 border border-edge rounded-3xl p-6 w-full max-w-sm shadow-2xl">
+            <div className="flex items-center space-x-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4 text-red-400" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-display text-base font-bold text-white">{t('Delete track?','Hapus Lagu?')}</h3>
+                <p className="text-xs text-zinc-400 truncate">{songToDelete.title}</p>
+              </div>
+            </div>
+            <p className="text-xs text-zinc-400 leading-relaxed mb-5">
+              {t('This will permanently remove the track and any local file or offline copy.','Lagu ini akan dihapus permanen dari katalog VYNZA (dan file lokal / cache offline-nya jika ada).')}
+            </p>
+            <div className="flex space-x-2.5">
+              <button
+                type="button"
+                disabled={isDeletingSong}
+                onClick={() => setSongToDelete(null)}
+                className="w-1/2 py-2.5 glass glass-hover rounded-xl text-xs font-medium text-zinc-300 transition"
+              >
+                {t('Cancel','Batal')}
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingSong}
+                onClick={handleConfirmDeleteSong}
+                className="w-1/2 py-2.5 bg-red-500 hover:bg-red-400 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition"
+              >
+                {isDeletingSong ? t('Deleting...','Menghapus...') : t('Delete','Hapus')}
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Bottom Sticky Player Bar */}
-      <footer className="h-22 bg-[#0e0e13] border-t border-[#1f1f2a] px-6 flex items-center justify-between z-40">
-        <div className="flex items-center space-x-4 w-1/4 min-w-[200px]">
-          {currentSong && (
-            <>
-              <img
-                src={currentSong.cover_url}
-                alt={currentSong.title}
-                className="w-12 h-12 rounded-lg object-cover shadow-md shadow-black/60"
-              />
-              <div className="truncate">
-                <h4 className="text-sm font-bold text-white truncate">{currentSong.title}</h4>
-                <p className="text-xs text-zinc-400 truncate">{currentSong.artist_name}</p>
-              </div>
-              <button onClick={() => toggleFav(currentSong)} className="p-1 hover:text-purple-400 transition">
-                <Heart
-                  className={`w-4 h-4 ${
-                    isFavorite(currentSong.id) ? 'text-purple-500 fill-purple-500' : 'text-zinc-600'
-                  }`}
-                />
-              </button>
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-col items-center w-2/4 max-w-xl">
-          <div className="flex items-center space-x-6 mb-1">
-            <button onClick={handlePrev} className="text-zinc-400 hover:text-white transition">
-              <SkipBack className="w-4 h-4" />
-            </button>
-            <button
-              onClick={togglePlay}
-              className="w-9 h-9 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center transition shadow-lg"
-            >
-              {isPlaying ? <Pause className="w-4 h-4 fill-black" /> : <Play className="w-4 h-4 fill-black ml-0.5" />}
-            </button>
-            <button onClick={handleNext} className="text-zinc-400 hover:text-white transition">
-              <SkipForward className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="w-full flex items-center space-x-3 text-[11px] text-zinc-500 font-mono">
-            <span>{formatTime(currentTime)}</span>
-            <div
-              className="flex-1 h-1.5 bg-zinc-800 rounded-full cursor-pointer relative overflow-hidden group"
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const pos = (e.clientX - rect.left) / rect.width;
-                if (audioRef.current && duration) {
-                  audioRef.current.currentTime = pos * duration;
-                }
-              }}
-            >
-              <div
-                className="h-full bg-purple-500 rounded-full group-hover:bg-purple-400 transition-all"
-                style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }}
-              />
-            </div>
-            <span>{formatTime(duration)}</span>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end space-x-4 w-1/4">
-          <button
-            onClick={() => setShowLyricsModal(true)}
-            title="Show Lyrics"
-            className="p-1.5 text-zinc-400 hover:text-purple-400 hover:bg-zinc-800 rounded-lg transition"
-          >
-            <FileText className="w-4 h-4" />
-          </button>
-          <div className="flex items-center space-x-2">
-            <Volume2 className="w-4 h-4 text-zinc-400" />
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={volume}
-              onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                setVolume(val);
-                if (audioRef.current) audioRef.current.volume = val;
-              }}
-              className="w-20 h-1 bg-zinc-800 accent-purple-500 rounded-lg cursor-pointer"
-            />
-          </div>
-        </div>
-      </footer>
-
       {/* Auth Modal */}
       {showAuthModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-[#14141d] border border-zinc-800 rounded-2xl p-6 w-full max-w-sm shadow-2xl">
-            <h3 className="text-lg font-bold text-white mb-2">Sign in to VYNZA</h3>
-            <p className="text-xs text-zinc-400 mb-4">Enter credentials to manage favorites and personalized library.</p>
-            {authError && <div className="text-xs text-red-400 bg-red-950/40 p-2 rounded mb-3">{authError}</div>}
-            <form onSubmit={handleLogin} className="space-y-3">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
+          <div className="bg-surface-3 border border-edge rounded-3xl p-6 w-full max-w-sm shadow-2xl">
+            <h3 className="font-display text-lg font-bold text-white mb-1">{register ? t('Create account','Daftar') : t('Sign in','Masuk')}</h3>
+            <button className="studio-link" onClick={() => { setRegister(!register); setAuthError(''); }}>{register ? t('Sign in','Masuk') : t('Create account','Daftar')}</button>
+            <p className="text-xs text-zinc-400 mb-5">{t('Sign in to manage favorites and playlists.','Masuk untuk mengelola favorit dan playlist.')}</p>
+            {authError && (
+              <div className="text-xs text-red-400 bg-red-950/30 border border-red-500/20 p-2.5 rounded-xl mb-4">
+                {authError}
+              </div>
+            )}
+            <form onSubmit={handleLogin} className="space-y-3.5">
+              {register && <input required minLength={2} value={username} onChange={e => setUsername(e.target.value)} placeholder={t('Username','Nama pengguna')} className="glass rounded-xl w-full p-3" />}
               <div>
-                <label className="text-xs text-zinc-400 block mb-1">Email</label>
+                <label className="text-[11px] text-zinc-400 block mb-1.5">Email</label>
                 <input
-                  type="email"
+                  autoComplete="email" type="email"
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
-                  className="w-full bg-[#1b1b26] border border-zinc-700/60 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-surface-4 border border-edge rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/25"
                   required
                 />
               </div>
               <div>
-                <label className="text-xs text-zinc-400 block mb-1">Password</label>
+                <label className="text-[11px] text-zinc-400 block mb-1.5">{t('Password','Kata sandi')}</label>
                 <input
+                  autoComplete={register ? "new-password" : "current-password"} minLength={register ? 6 : undefined}
                   type="password"
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
-                  className="w-full bg-[#1b1b26] border border-zinc-700/60 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-surface-4 border border-edge rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/25"
                   required
                 />
               </div>
-              <div className="pt-2 flex space-x-2">
+              <div className="pt-2 flex space-x-2.5">
                 <button
                   type="button"
                   onClick={() => setShowAuthModal(false)}
-                  className="w-1/2 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-xs font-semibold"
+                  className="w-1/2 py-2.5 glass glass-hover rounded-xl text-xs font-medium text-zinc-300 transition"
                 >
-                  Cancel
+                  {t('Cancel','Batal')}
                 </button>
                 <button
                   type="submit"
-                  className="w-1/2 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-xs font-semibold shadow-lg shadow-purple-600/30"
+                  className="w-1/2 py-2.5 bg-white hover:bg-zinc-200 text-black rounded-xl text-xs font-semibold transition"
                 >
-                  Sign In
+                  {register ? t('Register','Daftar') : t('Sign in','Masuk')}
                 </button>
               </div>
             </form>
@@ -744,5 +1726,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </Language.Provider>
   );
 }

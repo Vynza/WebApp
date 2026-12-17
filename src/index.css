@@ -1,27 +1,124 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-body {
+/* ─── Base reset ─── */
+* { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  background-color: #0c0c0e;
-  color: #ffffff;
-  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-/* Custom scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: #000000;
+  color: #e4e4e7;
+  overflow: hidden;
 }
-::-webkit-scrollbar-track {
-  background: #111116;
+
+::selection {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
 }
+
+/* ─── Minimal Scrollbar ─── */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: #272733;
-  border-radius: 4px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 100px;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #3b3b4f;
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.14); }
+
+/* ─── Smooth glass surfaces ─── */
+@layer utilities {
+  .glass {
+    background: rgba(255,255,255,0.03);
+    backdrop-filter: blur(24px) saturate(1.2);
+    -webkit-backdrop-filter: blur(24px) saturate(1.2);
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .glass-hover:hover {
+    background: rgba(255,255,255,0.055);
+    border-color: rgba(255,255,255,0.1);
+  }
+  .glass-active {
+    background: rgba(255,255,255,0.07);
+    border-color: rgba(255,255,255,0.14);
+  }
+}
+
+/* ─── Progress/range slider (monochrome) ─── */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.22);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  margin-top: -4.5px;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.7);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.22);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: none;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+}
+
+/* ─── Playing Equalizer bars indicator ─── */
+.eq-bars { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+.eq-bars span {
+  display: block;
+  width: 2.5px;
+  border-radius: 1px;
+  background: currentColor;
+  animation: eqBar 1.2s ease-in-out infinite alternate;
+}
+.eq-bars span:nth-child(2) { animation-delay: 0.2s; }
+.eq-bars span:nth-child(3) { animation-delay: 0.45s; }
+
+@keyframes eqBar {
+  0% { height: 25%; }
+  100% { height: 90%; }
+}
+
+/* ─── Ambient glow behind now-playing art ─── */
+.ambient-glow {
+  position: absolute;
+  inset: -40%;
+  filter: blur(80px) saturate(2.5);
+  opacity: 0.25;
+  transition: opacity 1.5s ease, background-image 1.5s ease;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: 50%;
 }

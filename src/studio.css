@@ -1,0 +1,89 @@
+[hidden] { display:none!important }
+.studio { --page:#09090b; --panel:#171420; --accent:#a78bfa; height:100dvh; background:var(--page) }
+.studio[data-theme=AMOLED] { --page:black; --panel:black }
+.studio[data-theme=Light] { --page:#f5f3ff; --panel:#fff; --accent:#6d28d9; color:#241840; color-scheme:light }
+.studio[data-theme=Light] :is(main,aside,footer,.glass,.studio-tools,.studio-panel,.bg-surface-3,.bg-surface-4) { color:#261743; background:var(--panel) }
+.studio[data-theme=Light] :is(main,aside,footer,.bg-surface-3) :is([class*=text-zinc],.text-white) { color:#493765 }
+.studio main { background:radial-gradient(ellipse at top right,rgb(var(--cover,124 58 237) / .26),transparent 64%),var(--page) }
+.studio aside,.studio footer,.studio-tools { background:var(--panel) }
+.studio :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.studio-nav,.studio-tools,.studio-panel { display:flex; align-items:center; gap:1rem; font-size:.8rem; flex-wrap:wrap }
+.studio-nav { margin-bottom:1rem; font-weight:600 }
+.studio-nav button:last-child { margin-left:auto; color:var(--accent) }
+.studio-panel { padding:1rem; background:var(--panel); margin-bottom:1rem; border-radius:16px; overflow-wrap:anywhere }
+.studio-tools { justify-content:center; padding:.25rem; font-size:.75rem }
+.studio select { background:var(--panel); padding:.35rem; border-radius:8px }
+.studio-link,.studio button[aria-pressed=true],.studio-nav button:hover { color:var(--accent); font-weight:700 }
+.welcome { font:800 clamp(1.6rem,3vw,2.4rem)/1.2 'Plus Jakarta Sans',sans-serif; letter-spacing:-.045em; margin-bottom:1.25rem }
+.rail h2 { font-weight:700; font-size:1.05rem; margin-bottom:.85rem }
+.rail>div { display:flex; overflow:auto; gap:1rem; padding:4px 4px 1.25rem; scroll-snap-type:x proximity }
+.rail button { flex:0 0 clamp(122px,14vw,180px); min-width:0; text-align:left; scroll-snap-align:start }
+.rail img { width:100%; aspect-ratio:1; border-radius:16px; object-fit:cover; background:#282239; margin-bottom:.6rem; transition:transform .2s }
+.rail button:hover img { transform:translateY(-3px) }
+.rail strong,.rail small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.85rem }
+.rail small { opacity:.7; font-size:.75rem }
+@media(max-width:1000px) {
+ .studio aside { display:none }
+ .studio main>div.relative { padding:1rem }
+ .studio main .fixed.left-64 { left:0 }
+ .studio footer { display:grid; grid-template-columns:minmax(0,1fr) minmax(145px,1fr); height:auto; padding:.5rem; gap:.35rem }
+ .studio footer>div { width:100%; min-width:0 }
+ .studio footer>div:last-child { grid-column:1/-1; justify-content:center }
+ .studio footer>div:nth-child(2)>div { gap:.5rem }
+ .studio footer>div:nth-child(2)>div>* { margin-left:0 }
+ .studio-nav { gap:.65rem; font-size:.75rem }
+ .studio main .opacity-0 { opacity:1 }
+ .studio main .grid-cols-3 { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .studio main .gap-7 { gap:1rem }
+}
+@media(prefers-reduced-motion:reduce) {
+ .studio * { animation:none!important; transition:none!important }
+}
+
+@media(max-width:640px) {
+ .studio .song-row { flex-wrap:wrap; gap:.5rem; padding:.6rem }
+ .studio .song-row>div:first-child { min-width:100% }
+ .studio .song-row>div:last-child { margin-left:auto }
+ .studio .song-row button { min-width:36px; min-height:36px }
+ .studio-tools { gap:.65rem }
+ .studio-nav button:last-child { max-width:25vw; overflow:hidden; text-overflow:ellipsis }
+}
+@media(min-width:1001px) { .studio-nav button:not(:last-child) { display:none } }
+
+.profile-form { display:flex; align-items:end; gap:.75rem; flex-wrap:wrap; width:100% }
+.profile-form label { display:grid; gap:.4rem; flex:1 1 14rem; min-width:0 }
+.profile-form input { background:var(--page); color:inherit; border:1px solid #8885; padding:.6rem; border-radius:.65rem; min-width:0 }
+.profile-form button,.resume-card { display:flex; gap:.5rem; align-items:center; background:#6d28d9; color:white; padding:.65rem 1rem; border-radius:1rem; font-size:.85rem }
+.resume-card { margin-bottom:1rem; max-width:100%; overflow-wrap:anywhere }
+.studio main { min-width:0 }
+.studio .studio-nav button,.studio-tools button { min-height:36px }
+.studio[data-theme=Light] .studio-panel { border:1px solid #ddd6fe }
+.studio[data-theme=Light] .studio-tools,.studio[data-theme=Light] footer { color:#241840 }
+.studio[data-theme=Light] .ambient-glow { opacity:.08 }
+
+.studio[data-theme=Light] main>.pointer-events-none.fixed { display:none }
+.studio[data-theme=Light] :is(.glass,.bg-surface-3,input,select) { border-color:#c6bfda; color:#241840 }
+.studio[data-theme=Light] :is(footer,.bg-surface-3,main) button.bg-white { color:white; background:#6d28d9 }
+.studio[data-theme=Light] :is(footer,.bg-surface-3,main) button.bg-white * { color:inherit }
+.studio[data-theme=Light] .fixed.justify-end>div { color:white; background:#241840 }
+.studio[data-theme=Light] .fixed.justify-end .glass-active { background:#4c3680 }
+.studio .fixed.inset-0>.bg-surface-3 { max-height:92dvh; overflow:auto }
+@media(max-width:640px) {
+ .studio .fixed.inset-0.flex-col>.relative:first-of-type { flex-wrap:wrap }
+ .studio .fixed.inset-0.flex-col>.relative.justify-between { flex-wrap:wrap; gap:.5rem; padding:.75rem }
+ .studio .fixed.inset-0.flex-col>.relative.justify-between button { padding:.4rem }
+}
+
+.collection-hero { display:flex; align-items:center; gap:1.4rem; margin:0 0 2rem; font-size:.85rem }
+.collection-hero>div { min-width:0; overflow-wrap:anywhere }
+.collection-hero img { width:clamp(88px,22vw,196px); aspect-ratio:1; object-fit:cover; border-radius:16px }
+.collection-hero h1 { font:800 clamp(1.5rem,4vw,3rem)/1.2 'Plus Jakarta Sans',sans-serif; margin:.6rem 0 }
+.collection-hero .resume-card { margin:1rem 0 0 }
+.studio aside { overflow-y:auto }
+.studio .song-row:focus-within .opacity-0 { opacity:1 }
+@media (hover:none) { .studio .group button.opacity-0 { opacity:1 } }
+@media(max-width:1023px) {
+ .studio .fixed.flex-col>.grid { overflow:auto; align-items:start; grid-template-rows:auto minmax(15rem,1fr); gap:1rem }
+ .studio .fixed.flex-col>.grid>div:first-child>.group { width:min(32vw,19dvh); height:min(32vw,19dvh) }
+ .studio .fixed.flex-col>.grid>div:first-child>div { margin-top:.5rem }
+}

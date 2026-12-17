@@ -1,8 +1,36 @@
 import { Song, Artist, Album, Playlist, User } from '../types';
 
-const API_BASE = 'http://localhost:8085/api/v1';
+export const API_BASE = (import.meta as ImportMeta & { env: { VITE_API_BASE?: string } }).env.VITE_API_BASE || 'http://localhost:8085/api/v1';
+const authorization = () => ({ Authorization: 'Bearer ' + (localStorage.getItem('vynza_token') || '') });
 
 export const api = {
+  async history(token: string, songId?: number): Promise<number[]> {
+    const res = await fetch(API_BASE + '/history', {
+      method: songId ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: songId ? JSON.stringify({ song_id: songId }) : undefined,
+    });
+    if (!res.ok) throw new Error('History unavailable');
+    return songId ? [] : res.json();
+  },
+  async discovery(token: string | null, signal: AbortSignal): Promise<{ trending: number[]; recommended: number[] }> {
+    const res = await fetch(API_BASE + '/discovery', {
+      headers: token ? { Authorization: 'Bearer ' + token } : {}, signal,
+    });
+    if (!res.ok) throw new Error('Discovery unavailable');
+    return res.json();
+  },
+  async removeFromPlaylist(id: number, song: number) {
+    const res = await fetch(API_BASE + '/playlists/' + id + '/songs/' + song, {
+      method: 'DELETE', headers: authorization(),
+    });
+    if (!res.ok) throw new Error('Playlist unavailable');
+  },
+  async playlist(id: number): Promise<Playlist> {
+    const res = await fetch(API_BASE + '/playlists/' + id, { headers: authorization() });
+    if (!res.ok) throw new Error('Playlist unavailable');
+    return res.json();
+  },
   // Auth
   async login(email: string, password: string): Promise<{ token: string; user: User }> {
     const res = await fetch(`${API_BASE}/auth/login`, {
@@ -34,7 +62,7 @@ export const api = {
     const res = await fetch(`${API_BASE}/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) throw new Error('Failed to get user profile');
+    if (!res.ok) throw new Error(res.status === 401 ? 'expired' : 'Failed to get user profile');
     return res.json();
   },
 
@@ -72,10 +100,11 @@ export const api = {
 
   async toggleFavorite(token: string, songId: number, isFav: boolean): Promise<void> {
     const method = isFav ? 'DELETE' : 'POST';
-    await fetch(`${API_BASE}/favorites/${songId}`, {
+    const response = await fetch(`${API_BASE}/favorites/${songId}`, {
       method,
       headers: { Authorization: `Bearer ${token}` },
     });
+    if (!response.ok) throw new Error('Favorite update failed');
   },
 
   // Playlists
@@ -98,6 +127,53 @@ export const api = {
     });
     if (!res.ok) throw new Error('Failed to create playlist');
     return res.json();
+  },
+
+  async addSongToPlaylist(token: string, playlistId: number, songId: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/playlists/${playlistId}/songs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ song_id: songId }),
+    });
+    if (!res.ok) throw new Error('Failed to add song to playlist');
+  },
+
+  async importSong(formData: FormData): Promise<Song> {
+    const res = await fetch(`${API_BASE}/songs/import`, {
+      method: 'POST',
+      headers: authorization(), body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to import audio file');
+    }
+    return res.json();
+  },
+
+  async scanLocalFolder(folderPath = ''): Promise<{ imported: number; songs: Song[] }> {
+    const res = await fetch(`${API_BASE}/songs/scan-local`, {
+      method: 'POST',
+      headers: { ...authorization(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder_path: folderPath }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to scan local folder');
+    }
+    return res.json();
+  },
+
+  async deleteSong(songId: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/songs/${songId}`, {
+      method: 'DELETE', headers: authorization(),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to delete song');
+    }
   },
 
   getStreamUrl(songId: number): string {
