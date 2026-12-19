@@ -11,7 +11,7 @@ import { Profile } from './components/Profile';
 import { useStudio } from './useStudio';
 import { Discovery } from './components/Discovery';
 import './studio.css';
-import { api } from './services/api';
+import { api, demo } from './services/api';
 import { Song, Artist, Album, Playlist, User } from './types';
 import { Gapless } from './audio/gapless';
 import { audioEngine } from './audio/audioEngine';
@@ -85,7 +85,7 @@ export default function App() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [favorites, setFavorites] = useState<Song[]>([]);
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('vynza_token'));
+  const [token, setToken] = useState<string | null>(demo ? null : localStorage.getItem('vynza_token'));
 
   // Player & Dual-Deck Crossfade state
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
@@ -147,7 +147,14 @@ export default function App() {
   };
 
   // Auth modal
-  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showAuthModal, toggleAuth] = useState(false);
+  const setShowAuthModal = (open: boolean) => {
+    if (open && demo) {
+      setError(t('Guest demo. Accounts are unavailable.', 'Demo tamu. Fitur akun belum tersedia.'));
+      return;
+    }
+    toggleAuth(open);
+  };
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
@@ -1150,6 +1157,7 @@ export default function App() {
               </div>
             ) : (
               <>
+                {demo && <p className="text-sm mb-3 text-zinc-400">{t('Guest demo · Original VYNZA instrumentals', 'Demo tamu · Instrumental orisinal VYNZA')}</p>}
                 <Discovery key={user?.id ?? 'guest'} studio={studio} songs={songs} loading={loading} play={handlePlaySong} home={activeTab === 'home'} user={user} favorites={favorites} />
                 {/* Now Playing / Featured Spotlight */}
                 {activeTab === 'home' && (currentSong || songs[0]) && (

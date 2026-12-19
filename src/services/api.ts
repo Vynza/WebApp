@@ -1,6 +1,8 @@
 import { Song, Artist, Album, Playlist, User } from '../types';
 
 export const API_BASE = (import.meta as ImportMeta & { env: { VITE_API_BASE?: string } }).env.VITE_API_BASE || 'http://localhost:8085/api/v1';
+export const demo = (import.meta as ImportMeta & { env: { VITE_DEMO?: string } }).env.VITE_DEMO === '1';
+const catalogUrl = (resource: string) => demo ? './demo/' + resource + '.json' : API_BASE + '/' + resource;
 const authorization = () => ({ Authorization: 'Bearer ' + (localStorage.getItem('vynza_token') || '') });
 const resolveSongCover = (song: Song): Song => song.cover_url?.startsWith('/uploads/')
   ? { ...song, cover_url: new URL(song.cover_url, new URL(API_BASE, location.href)).href }
@@ -17,7 +19,7 @@ export const api = {
     return songId ? [] : res.json();
   },
   async discovery(token: string | null, signal: AbortSignal): Promise<{ trending: number[]; recommended: number[] }> {
-    const res = await fetch(API_BASE + '/discovery', {
+    const res = await fetch(catalogUrl('discovery'), {
       headers: token ? { Authorization: 'Bearer ' + token } : {}, signal,
     });
     if (!res.ok) throw new Error('Discovery unavailable');
@@ -75,20 +77,20 @@ export const api = {
     const params = new URLSearchParams();
     if (search) params.append('search', search);
     if (genre) params.append('genre', genre);
-    const res = await fetch(`${API_BASE}/songs?${params.toString()}`);
+    const res = await fetch(catalogUrl('songs') + '?' + params.toString());
     if (!res.ok) throw new Error('Failed to fetch songs');
     const data: Song[] | null = await res.json();
     return (data || []).map(resolveSongCover);
   },
 
   async getArtists(): Promise<Artist[]> {
-    const res = await fetch(`${API_BASE}/artists`);
+    const res = await fetch(catalogUrl('artists'));
     if (!res.ok) throw new Error('Failed to fetch artists');
     return (await res.json()) || [];
   },
 
   async getAlbums(): Promise<Album[]> {
-    const res = await fetch(`${API_BASE}/albums`);
+    const res = await fetch(catalogUrl('albums'));
     if (!res.ok) throw new Error('Failed to fetch albums');
     return (await res.json()) || [];
   },
@@ -182,6 +184,7 @@ export const api = {
   },
 
   getStreamUrl(songId: number): string {
+    if (demo) return './demo/' + songId + '.wav';
     return `${API_BASE}/songs/${songId}/stream`;
   }
 };

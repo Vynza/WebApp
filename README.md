@@ -31,6 +31,8 @@ Buka [localhost:3000](http://localhost:3000). Nilai awal VITE_API_BASE adalah ht
 
 ## Produksi dan offline
 
+Untuk demo statis GitHub Pages, setel VITE_DEMO=1 saat menjalankan `npm run build -- --base=./`, lalu jalankan `node demo.mjs` untuk membuat katalog dan tiga WAV sintetis di dist/demo. Demo memakai sesi tamu dan harus disajikan dengan garis miring di akhir URL. Kosongkan VITE_DEMO untuk build dengan API.
+
 ```powershell
 npm.cmd run build
 npm.cmd run preview
