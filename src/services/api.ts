@@ -2,6 +2,9 @@ import { Song, Artist, Album, Playlist, User } from '../types';
 
 export const API_BASE = (import.meta as ImportMeta & { env: { VITE_API_BASE?: string } }).env.VITE_API_BASE || 'http://localhost:8085/api/v1';
 const authorization = () => ({ Authorization: 'Bearer ' + (localStorage.getItem('vynza_token') || '') });
+const resolveSongCover = (song: Song): Song => song.cover_url?.startsWith('/uploads/')
+  ? { ...song, cover_url: new URL(song.cover_url, new URL(API_BASE, location.href)).href }
+  : song;
 
 export const api = {
   async history(token: string, songId?: number): Promise<number[]> {
@@ -29,7 +32,8 @@ export const api = {
   async playlist(id: number): Promise<Playlist> {
     const res = await fetch(API_BASE + '/playlists/' + id, { headers: authorization() });
     if (!res.ok) throw new Error('Playlist unavailable');
-    return res.json();
+    const playlist: Playlist = await res.json();
+    return { ...playlist, songs: playlist.songs?.map(resolveSongCover) };
   },
   // Auth
   async login(email: string, password: string): Promise<{ token: string; user: User }> {
@@ -73,8 +77,8 @@ export const api = {
     if (genre) params.append('genre', genre);
     const res = await fetch(`${API_BASE}/songs?${params.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch songs');
-    const data = await res.json();
-    return data || [];
+    const data: Song[] | null = await res.json();
+    return (data || []).map(resolveSongCover);
   },
 
   async getArtists(): Promise<Artist[]> {
@@ -95,7 +99,8 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) throw new Error('Failed to fetch favorites');
-    return (await res.json()) || [];
+    const data: Song[] | null = await res.json();
+    return (data || []).map(resolveSongCover);
   },
 
   async toggleFavorite(token: string, songId: number, isFav: boolean): Promise<void> {
