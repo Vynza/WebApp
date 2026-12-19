@@ -16,6 +16,7 @@ Buka [localhost:3000](http://localhost:3000). Nilai awal VITE_API_BASE adalah ht
 - Masuk lewat Setelan untuk mengedit profil dan melanjutkan pemutaran dari perangkat lain. Tombol Lanjutkan memulihkan lagu dan antrean tanpa autoplay saat halaman dibuka.
 - Gunakan pencarian untuk menggabungkan kata dari judul, artis, genre dan album. Buka album atau artis untuk melihat daftar lagu.
 - Halaman artis menampilkan bio, kredit foto jika tersedia, album, dan lagu. Pilih album untuk membuka sampul, informasi artis, serta daftar lagu yang dapat diputar.
+- Beranda memprioritaskan genre pilihan dan memakai riwayat, favorit, serta rekomendasi Backend untuk menyusun **Untuk kamu**. Pilihan genre tersimpan di browser dan terpisah untuk tamu dan tiap akun. Saat belum ada preferensi, **Temukan lagu** menampilkan pilihan berdasarkan popularitas.
 - Gunakan antrean untuk mengatur urutan, membuat mix, atau memilih durasi crossfade. Nilai nol memilih penjadwalan tanpa jeda untuk audio yang bisa didekode di memori. Sumber besar, durasi tidak diketahui, atau sumber tanpa Content-Length memakai pemutar streaming.
 - DSP menyediakan equalizer, bass, lebar stereo dan limiter. Mode Zen menerima lirik LRC serta sinkronisasi manual. Dukungan Picture-in-Picture bergantung browser.
 - Pilihan bitrate hanya muncul jika backend menyediakan varian. Preferensi berlaku saat sumber dimuat berikutnya.

@@ -1150,7 +1150,7 @@ export default function App() {
               </div>
             ) : (
               <>
-                <Discovery studio={studio} songs={songs} loading={loading} play={handlePlaySong} home={activeTab === 'home'} user={user} favorites={favorites} />
+                <Discovery key={user?.id ?? 'guest'} studio={studio} songs={songs} loading={loading} play={handlePlaySong} home={activeTab === 'home'} user={user} favorites={favorites} />
                 {/* Now Playing / Featured Spotlight */}
                 {activeTab === 'home' && (currentSong || songs[0]) && (
                   <div className="relative rounded-3xl overflow-hidden p-7 mb-10 glass">
