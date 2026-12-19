@@ -64,8 +64,10 @@ const SAMPLE_LYRICS: Record<string, string[]> = {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'library' | 'artist'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'search' | 'library' | 'artist' | 'album'>('home');
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
+  const [albumReturn, setAlbumReturn] = useState<'artist' | 'search'>('search');
   const [showLyricsModal, setShowLyricsModal] = useState(false);
   const [showEqModal, setShowEqModal] = useState(false);
   const [showQueueDrawer, setShowQueueDrawer] = useState(false);
@@ -588,6 +590,14 @@ export default function App() {
     setActiveTab('artist');
   };
 
+  const handleOpenAlbum = (album: Album, from: 'artist' | 'search') => {
+    setCollection(null);
+    setSelectedAlbum(album);
+    setAlbumReturn(from);
+    setActiveTab('album');
+    document.querySelector('main')?.scrollTo(0, 0);
+  };
+
   const formatTime = (secs: number) => {
     const mins = Math.floor(secs / 60);
     const s = Math.floor(secs % 60);
@@ -951,11 +961,41 @@ export default function App() {
                     <h1 className="font-display text-4xl font-extrabold text-white mt-1 mb-2 tracking-tight">
                       {selectedArtist.name}
                     </h1>
-                    <p className="text-sm text-zinc-400 max-w-xl leading-relaxed">{selectedArtist.bio}</p>
+                    <p className="text-sm text-zinc-400 max-w-xl leading-relaxed">{selectedArtist.bio?.split(' Foto: ')[0]}</p>
+                    {selectedArtist.bio?.includes(' Foto: ') && (
+                      <p className="mt-2 text-xs text-zinc-500">
+                        Foto {selectedArtist.bio.split(' Foto: ')[1].split(' · ')[0]} ·{' '}
+                        <a className="underline" href={selectedArtist.bio.split(' Foto: ')[1].split(' · ')[1]?.split(' ').pop()}
+                          target="_blank" rel="noreferrer">{selectedArtist.bio.split(' Foto: ')[1].split(' · ')[1]?.split(' https:')[0]}</a>
+                        {' · '}<a className="underline" href={selectedArtist.bio.split(' Foto: ')[1].split(' · ')[2]}
+                          target="_blank" rel="noreferrer">{t('Source', 'Sumber')}</a>
+                      </p>
+                    )}
+                    {artistSongs.length > 0 && (
+                      <button type="button" onClick={() => void handlePlaySong(artistSongs[0], true)}
+                        className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black hover:bg-zinc-200">
+                        {t('Play first track', 'Putar lagu pertama')}
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                <h3 className="font-display text-lg font-bold text-white mb-4">{t('Discography','Diskografi')}</h3>
+                {albums.some(album => album.artist_id === selectedArtist.id) && (
+                  <section className="mb-8">
+                    <h3 className="font-display text-lg font-bold text-white mb-4">{t('Albums','Album')}</h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                      {albums.filter(album => album.artist_id === selectedArtist.id).map(album => (
+                        <button key={album.id} onClick={() => handleOpenAlbum(album, 'artist')}
+                          className="glass glass-hover p-3 rounded-2xl text-left">
+                          <img src={album.cover_url} alt="" className="aspect-square w-full rounded-xl object-cover mb-2" />
+                          <span className="block text-sm font-semibold text-white truncate">{album.title}</span>
+                          <span className="text-xs text-zinc-400">{songs.filter(song => song.album_id === album.id).length} {t('tracks','lagu')}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+                <h3 className="font-display text-lg font-bold text-white mb-4">{t('Songs','Lagu')} · {artistSongs.length}</h3>
                 <div className="space-y-1">
                   {artistSongs.map((song, idx) => {
                     const isCurrent = currentSong?.id === song.id;
@@ -995,6 +1035,37 @@ export default function App() {
                   })}
                 </div>
               </div>
+            ) : activeTab === 'album' && selectedAlbum ? (
+              <section>
+                <button onClick={() => setActiveTab(albumReturn)}
+                  className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white mb-6">
+                  <ArrowLeft className="w-4 h-4" /> {t('Back','Kembali')}
+                </button>
+                <div className="glass rounded-2xl p-5 flex flex-col sm:flex-row gap-6 items-start sm:items-end mb-8">
+                  <img src={selectedAlbum.cover_url} alt={selectedAlbum.title}
+                    className="w-40 h-40 sm:w-48 sm:h-48 object-cover rounded-xl shadow-xl" />
+                  <div>
+                    <span className="text-xs uppercase tracking-widest text-zinc-400">{t('Album','Album')}</span>
+                    <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mt-1">{selectedAlbum.title}</h1>
+                    <button className="text-sm text-zinc-300 underline mt-2" onClick={() => {
+                      const artist = artists.find(item => item.id === selectedAlbum.artist_id);
+                      if (artist) handleOpenArtist(artist);
+                    }}>{selectedAlbum.artist_name || artists.find(item => item.id === selectedAlbum.artist_id)?.name}</button>
+                    {selectedAlbum.release_date && <p className="text-xs text-zinc-400 mt-1">{selectedAlbum.release_date}</p>}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {songs.filter(song => song.album_id === selectedAlbum.id).map((song, index) => (
+                    <button key={song.id} onClick={() => void handlePlaySong(song)}
+                      className="w-full flex items-center gap-4 text-left rounded-xl px-4 py-3 text-zinc-200 hover:bg-white/5">
+                      <span className="text-xs text-zinc-500">{index + 1}</span>
+                      <Play className="w-4 h-4" />
+                      <span className="flex-1">{song.title}</span>
+                      <span className="text-xs text-zinc-400">{formatTime(song.duration)}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
             ) : activeTab === 'library' ? (
               <div className="space-y-10">
                 <div>
@@ -1348,7 +1419,7 @@ export default function App() {
                     <h3 className="font-display text-base font-bold mb-3.5 text-white">{t('Albums','Album')}</h3>
                     <div className="grid grid-cols-3 gap-3">
                       {albums.map((alb) => (
-                        <button key={alb.id} onClick={() => openCollection({ id: alb.id, title: alb.title, songs: songs.filter(s => s.album_id === alb.id), user_id: 0, description: '', cover_url: alb.cover_url })} className="glass p-3.5 rounded-2xl text-center">
+                        <button key={alb.id} onClick={() => handleOpenAlbum(alb, 'search')} className="glass p-3.5 rounded-2xl text-center">
                           <img
                             src={alb.cover_url}
                             alt={alb.title}
